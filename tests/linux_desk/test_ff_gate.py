@@ -100,6 +100,19 @@ class GateTests(unittest.TestCase):
         with self.assertRaises(ff_gate.Declined):
             self.gate.check({"action": "type", "text": "hi\n"}, CHROME, "chat")
 
+    def test_passwords_signatures_and_payments_ask_every_time(self):
+        """The project's always-ask rules see the names this client gives them."""
+        for target in ("Password field", "Card number field"):
+            self.answer = True  # yes to the click, no to the typing
+            self.gate.check({"action": "click", "x": 5, "y": 5, "target": target}, CHROME, "sign in")
+            self.answer = False
+            with self.assertRaises(ff_gate.Declined):
+                self.gate.check({"action": "type", "text": "hello"}, CHROME, "sign in")
+        for target in ("Pay now", "Renew plan", "Place order", "Sign document"):
+            with self.assertRaises(ff_gate.Declined):
+                self.gate.check({"action": "click", "x": 5, "y": 5, "target": target}, CHROME, "go on")
+        self.assertEqual(len(self.asked), 8)
+
     def test_the_address_bar_is_forgotten_when_focus_moves(self):
         self.gate.check({"action": "key", "keys": "ctrl+l"}, CHROME, "x")
         self.gate.check({"action": "key", "keys": "tab"}, CHROME, "x")

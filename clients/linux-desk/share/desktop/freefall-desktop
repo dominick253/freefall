@@ -12,6 +12,16 @@ DESK=$REAL_RUNTIME/freefall-desk$TAG
 SCREEN=wayland-7${TAG#-}
 SIZE=${FREEFALL_DESK_SIZE:-1280x720}
 APP=${FREEFALL_APP:-/opt/freefall/app}
+office_quiet() {  # FILE: LibreOffice's settings, so that it starts with the sheet and not with questions
+  # What was open when the desktop ended is not offered again; LibreOffice's own copies stay in the profile's backup folder.
+  sed -i -E '/oor:path="\/org\.openoffice\.Office\.Recovery\/Recovery(List|Info)"/d' "$1"
+  # UseLocking: its lock files are hidden ones, which a snap may not write in the home folder; with them it cannot save there
+  # at all. WarnAlienFormat: "keep this format?" after every save as .xlsx or .csv, although the name says it.
+  for p in Common/Misc:UseLocking Common/Misc:ShowTipOfTheDay Common/Save/Document:WarnAlienFormat; do
+    sed -i "/<prop oor:name=\"${p#*:}\"/d; s#</oor:items>#<item oor:path=\"/org.openoffice.Office.${p%:*}\"><prop oor:name=\"${p#*:}\" oor:op=\"fuse\"><value>false</value></prop></item>\n&#" "$1"
+  done
+}
+if [ "${1:-}" = office ]; then office_quiet "$2"; exit; fi
 if [ "${1:-}" = snap ]; then
   # Snaps only run from the real user bus (their cgroup scope) and may only reach /run/user/UID/wayland-*:
   # give them those, plus this desktop's Wayland socket, which is moved there below.
@@ -46,8 +56,7 @@ if [ "${1:-}" != inner ]; then
   mkdir -p "$HOME/snap/firefox/common/freefall-profile$TAG" 2>/dev/null || true
   [ -f "$DESK/applications/firefox_firefox.desktop" ] && sed -i "s#/snap/bin/firefox#& --profile $HOME/snap/firefox/common/freefall-profile$TAG --no-remote#" "$DESK/applications/firefox_firefox.desktop"
   # One running copy per profile too: LibreOffice and VS Code would open on the desktop where they already run, which
-  # can be the owner's. LibreOffice's lock files are hidden ones, which a snap may not write in the home folder: without
-  # this setting it cannot save there at all.
+  # can be the owner's.
   office=$HOME/snap/libreoffice/common/freefall$TAG/user
   if [ -d "$HOME/snap/libreoffice" ] && [ ! -f "$office/registrymodifications.xcu" ]; then
     mkdir -p "$office"
@@ -55,8 +64,8 @@ if [ "${1:-}" != inner ]; then
     [ -f "$office/registrymodifications.xcu" ] || printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
       '<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">' \
       '</oor:items>' > "$office/registrymodifications.xcu"
-    sed -i 's#</oor:items>#<item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="UseLocking" oor:op="fuse"><value>false</value></prop></item></oor:items>#' "$office/registrymodifications.xcu"
   fi
+  [ -f "$office/registrymodifications.xcu" ] && office_quiet "$office/registrymodifications.xcu"
   for f in "$DESK"/applications/libreoffice_*.desktop; do
     [ -f "$f" ] && sed -i -E "s#(/snap/bin/libreoffice[a-z.]*)#\1 -env:UserInstallation=file://${office%/user}#" "$f"
   done

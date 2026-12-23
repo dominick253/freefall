@@ -1027,6 +1027,59 @@ class TalkingMeanwhileTests(unittest.TestCase):
         self.assertEqual(said, ["Blue it is."])
 
 
+class SentOnceTests(unittest.TestCase):
+    """Upstream e96ce3e: a message went out three times after it had been sent. Here nobody is asked: the second press is
+    held back once, with the reason; pressed again after that it is meant."""
+
+    SEND = {"action": "click", "target": "Send message button", "x": 640, "y": 500}
+
+    def run_it(self, *steps, frames=None, windows=None, task="send Kim a message"):
+        colours = ["white", "black"] * 40
+        desk = FakeDesktop(frames=frames or [png(c) for c in colours], windows=windows)
+        chat = scripted(
+            *({"screen": "s", "actions": a} for a in steps),
+            {"screen": "s", "actions": [{"action": "done", "summary": "x"}]},
+        )
+        agent(desk, chat).run(task)
+        return desk, chat
+
+    def clicks(self, desk):
+        return sum(c[0] == "Click" for c in desk.calls)
+
+    def test_the_second_press_is_held_back_once(self):
+        desk, chat = self.run_it([self.SEND], [self.SEND])
+        self.assertEqual(self.clicks(desk), 1)
+        self.assertIn("already", chat.seen[2][1]["content"][0]["text"])
+        desk, _ = self.run_it([self.SEND], [self.SEND], [self.SEND])
+        self.assertEqual(self.clicks(desk), 2)
+
+    def test_a_new_message_goes_out_at_once(self):
+        hello, bye = {"action": "type", "text": "hello"}, {"action": "type", "text": "bye"}
+        desk, _ = self.run_it([hello, self.SEND], [bye, self.SEND])
+        self.assertEqual(self.clicks(desk), 2)
+        desk, _ = self.run_it([hello, self.SEND], [hello, self.SEND])
+        self.assertEqual(self.clicks(desk), 1)
+
+    def test_a_press_that_did_nothing_may_be_repeated(self):
+        desk, _ = self.run_it([self.SEND], [self.SEND], frames=[png()])
+        self.assertEqual(self.clicks(desk), 2)
+
+    def test_enter_sends_in_a_chat_only(self):
+        chat = [{"id": "1", "title": "Kim", "app_name": "Telegram", "wm_class": "org.telegram.desktop", "focus": True}]
+        line = {"action": "type", "text": "see you at 8\n"}
+        desk, _ = self.run_it([line], [line], windows=chat)
+        self.assertEqual(sum(c[0] == "TypeText" for c in desk.calls), 1)
+        desk, _ = self.run_it([line], [line], task="write it twice")
+        self.assertEqual(sum(c[0] == "TypeText" for c in desk.calls), 2)
+        two = [{"action": "type", "text": "see you at 8"}, {"action": "key", "keys": "enter"}]
+        desk, _ = self.run_it(two, two, windows=chat)
+        self.assertEqual(sum(c[0] == "Keys" for c in desk.calls), 1)
+
+    def test_other_buttons_are_pressed_as_often_as_needed(self):
+        desk, _ = self.run_it(*[[{"action": "click", "target": "Next page", "x": 640, "y": 500}]] * 3)
+        self.assertEqual(self.clicks(desk), 3)
+
+
 class NoStepLimitTests(unittest.TestCase):
     def test_a_long_task_is_never_cut_off(self):
         desk = FakeDesktop(frames=[png(c, (320, 180)) for c in ("white", "gray") * 400])
@@ -1403,6 +1456,91 @@ class SavedIsSavedTests(unittest.TestCase):
         self.assertNotIn("This step wrote", told)
 
 
+class NothingUnsavedTests(unittest.TestCase):
+    """2026-12-23, first run on Haiku: the final check threw a saved file out twice for a marker it thought it saw in the
+    title; five steps instead of two. Whether anything was typed after the last save is known, so it is said."""
+
+    def check(self, *acts):
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"HOME": home}):
+            desk = FakeDesktop()
+            call = desk.call
+
+            def save(method, *args):
+                if method == "Keys":
+                    time.sleep(0.02)
+                    Path(home, "list.txt").write_text(str(len(desk.calls)))
+                return call(method, *args)
+
+            desk.call = save
+            chat = scripted(
+                {"screen": "s", "actions": list(acts)},
+                {"screen": "s", "actions": [{"action": "done", "summary": "ok"}]},
+                {"complete": True, "missing": ""},
+            )
+            agent(desk, chat, verify=True).run("save it as list.txt")
+            return chat.seen[1][-1]["content"][0]["text"], chat.seen[2][0]["content"][0]["text"]
+
+    TYPE, SAVE = {"action": "type", "text": "milk"}, {"action": "key", "keys": "ctrl+s"}
+
+    def test_a_save_after_the_last_typing_is_said_to_both(self):
+        for told in self.check(self.TYPE, self.SAVE):
+            self.assertIn("Nothing was typed after the last save of ~/list.txt", told)
+
+    def test_typing_after_the_save_is_not_covered(self):
+        for told in self.check(self.SAVE, {"action": "wait", "ms": 1}, self.TYPE):
+            self.assertNotIn("Nothing was typed after", told)
+
+    def test_a_file_that_appears_without_a_save_proves_nothing(self):
+        """A download, or another program: only a save of ours says that the typing is in there."""
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"HOME": home}):
+            a = agent(FakeDesktop(), None)
+            a.act(a.grab(), dict(self.TYPE))
+            time.sleep(0.02)
+            Path(home, "download.zip").write_text("x")
+            self.assertNotIn("Nothing was typed after", a._files_line())
+
+
+class HalfSavedTests(unittest.TestCase):
+    """2026-12-18: LibreOffice writes lu123xabc.tmp and renames it; that was told as "it IS saved" and saved again (4 steps)."""
+
+    def test_a_file_still_being_written_is_not_a_saved_one(self):
+        home = Path(os.environ["HOME"])
+        names = ["lu399212828xabl.tmp", "film.mp4.part", "setup.deb.crdownload", "budget.ods"]
+        for n in names:
+            (home / n).write_text("x")
+            self.addCleanup((home / n).unlink)
+        self.assertEqual(["~/budget.ods"], ff_agent.changed_files(time.time() - 5))
+        self.assertTrue(ff_agent.half_saved(time.time() - 5))
+
+    def test_the_next_look_waits_until_the_save_is_through(self):
+        home = Path(os.environ["HOME"])
+        self.addCleanup(lambda: (home / "budget.ods").unlink(missing_ok=True))
+        desk = FakeDesktop(frames=[png("white"), png("gray"), png("gray")])
+        call, waits = desk.call, []
+
+        def saves(method, *args):
+            if method == "TypeText":
+                (home / "lu1x.tmp").write_text("x")
+            return call(method, *args)
+
+        def sleep(s):
+            waits.append(s)
+            if len(waits) == 3:
+                (home / "lu1x.tmp").rename(home / "budget.ods")
+
+        desk.call = saves
+        chat = scripted(
+            {"screen": "s", "actions": [{"action": "type", "text": "budget\n"}]},
+            {"screen": "s", "actions": [{"action": "fail", "reason": "x"}]},
+        )
+        a = agent(desk, chat)
+        a.sleep = sleep
+        a.run("save it as budget")
+        told = " ".join(p.get("text", "") for p in chat.seen[1][-1]["content"] if p["type"] == "text")
+        self.assertIn("wrote ~/budget.ods to disk", told)
+        self.assertNotIn(".tmp", told)
+
+
 class PaintFactsTests(unittest.TestCase):
     """Benchmark: a light gray square was read as "still red" for 60 steps, and a sun was drawn 14 times on the tool list."""
 
@@ -1553,6 +1691,45 @@ class DrawColourTests(PaintFactsTests):
 
     def test_the_model_may_only_name_colours_that_exist(self):
         self.assertIn(json.dumps(sorted(ff_agent.COLOURS))[1:-1], json.dumps(ff_agent.STEP_SCHEMA))
+
+    def with_tool(self, row):
+        """The paint app with the tool in that row of its list chosen (orange there)."""
+        from PIL import Image
+
+        desk = self.paint()
+        call = desk.call
+
+        def shown(method, *args):
+            out = call(method, *args)
+            if method == "Screenshot":
+                im = Image.open(args[0]).convert("RGB")
+                im.paste(Image.new("RGB", (170, 38), "#e95420"), (68, row - 19))
+                im.save(args[0], "PNG")
+            return out
+
+        desk.call = shown
+        return desk
+
+    def test_a_shape_left_open_is_closed(self):
+        """2026-12-18, house drawing over a long day: four shapes that did not end where they began became one shape in the
+        last colour, 55 steps long; the app goes on with an open shape at the next stroke."""
+        open_one = {"action": "draw", "points": [450, 350, 850, 350, 850, 600, 450, 600], "color": "red"}
+        for curve in (False, True):
+            a = agent(desk := self.with_tool(419), None)
+            a.act(a.grab(), {**open_one, "curve": curve})
+            line = next(c for c in desk.calls if c[0] == "Path")[1]
+            self.assertEqual((450, 350), tuple(round(v) for v in line[-1]))
+        a = agent(desk := self.with_tool(419), None)
+        a.act(a.grab(), self.SHAPE)  # closed already
+        self.assertEqual(4, len(next(c for c in desk.calls if c[0] == "Path")[1]))
+
+    def test_a_pencil_line_stays_open(self):
+        a = agent(desk := self.with_tool(99), None)
+        a.act(a.grab(), {"action": "draw", "points": [450, 350, 850, 350, 850, 600]})
+        self.assertEqual(3, len(next(c for c in desk.calls if c[0] == "Path")[1]))
+        b = agent(desk := FakeDesktop(), None)  # another app
+        b.act(b.grab(), {"action": "draw", "points": [450, 350, 850, 350, 850, 600]})
+        self.assertEqual(3, len(next(c for c in desk.calls if c[0] == "Path")[1]))
 
 
 class ClipTests(unittest.TestCase):

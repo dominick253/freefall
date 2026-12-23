@@ -173,6 +173,7 @@ SWATCHES = {
 }
 
 PAINT_SQUARE = (91, 695)  # opens that palette
+SHAPE_TOOL = (72, 429)  # the left end of "Shape" in its tool list: orange while chosen
 
 STEP_SCHEMA = {
     "type": "object",
@@ -474,6 +475,21 @@ CLIP_FRAMES, CLIP_WIDTH = 8, 640  # what happened since the last look; a still f
 DEAD_RADIUS = 25  # frame px: a "new" click this close to a dead one is the same click
 
 
+SENDS = re.compile(
+    r"\b(send|submit|post|reply|publish|tweet|pay|buy|purchase|donate|order now|(?:place|confirm|complete) (?:the |your |my )?order)\b",
+    re.I,
+)
+CHATS = re.compile(
+    r"\b(whatsapp|messages|slack|telegram|signal|discord|teams|messenger|wechat|element|\w*mail|geary|evolution|outlook|thunderbird)\b",
+    re.I,
+)
+
+
+HARMLESS = re.compile(
+    r"^\s*(ctrl\+(shift\+)?s|enter|return|esc|escape|(shift\+)?tab|ctrl\+[aclfn]|alt\+\w+|f\d+)\s*$", re.I
+)  # keys that change no text
+
+
 def is_dead(a: dict, steps: list[list[dict]]) -> bool:
     """True if this action ran in two steps on the current screen and changed nothing. Once is no proof: a fresh web page
     or window swallows its first click (a benchmark run)."""
@@ -502,8 +518,18 @@ def _in_step(a: dict, dead: list[dict]) -> bool:
     return False
 
 
-def changed_files(since: float, home: Path | None = None, most: int = 8, budget: float = 0.15) -> list[str]:
-    """Files under the home folder written, renamed or moved since then, newest first: what the disk says, not the screen."""
+HALF = re.compile(r"/lu\d+\w*\.tmp$|\.(?:part|crdownload)$")  # LibreOffice on its way to a file, a download under way
+
+
+def half_saved(since: float) -> bool:
+    return any(HALF.search(n) for n in changed_files(since, half=True))
+
+
+def changed_files(
+    since: float, home: Path | None = None, most: int = 8, budget: float = 0.15, half: bool = False
+) -> list[str]:
+    """Files under the home folder written, renamed or moved since then, newest first: what the disk says, not the screen.
+    half: those still being written too."""
     home = home or Path.home()
     found, todo, end = [], [(str(home), 0)], time.monotonic() + budget
     while todo and time.monotonic() < end:
@@ -523,7 +549,7 @@ def changed_files(since: float, home: Path | None = None, most: int = 8, budget:
                     found.append((at, "~" + e.path[len(str(home)) :]))
             except OSError:
                 continue
-    return [name for _at, name in sorted(found, reverse=True)[:most]]
+    return [name for _at, name in sorted(found, reverse=True) if half or not HALF.search(name)][:most]
 
 
 class Agent:
@@ -582,6 +608,11 @@ class Agent:
         self.palette_told = 0
         self.ending = False  # the action under way is the last one of its step
         self.progress = ""  # the model's own note: what is finished, what is left
+        self._typed = ""  # since the last thing sent
+        self.saving = 0.0  # when a save was last asked for
+        self.edited = 0.0  # when something was last put into a document or a field (wall clock, like the disk's)
+        self._sent: list[dict] = []  # what went out in this task, and what of it was held back the second time
+        self._sending: list[dict] = []  # pressed in this step: counts once the screen has changed
         self._film: list[tuple[bytes, str]] = []  # (thumbnail, small JPEG) of every change since the last decision
         self._camera_lock = threading.Lock()
 
@@ -797,7 +828,64 @@ class Agent:
             return False
         return idle_ms + 250 < (self.clock() - self.last_act) * 1000
 
+    def _once(self, a: dict, win: dict) -> dict | None:
+        """The send this action is, None if it sends nothing. The same one again in a task is held back once, with the
+        reason: the model often misses that the first went out, and nobody is asked here."""
+        where = str(win.get("title") or "")
+        if a["action"] == "click" and SENDS.search(str(a.get("target"))):
+            send = {
+                "what": re.sub(r"\W+|\b(button|icon|the)\b", " ", str(a["target"]).lower()).split(),
+                "at": (a.get("x"), a.get("y")) if all(isinstance(a.get(k), (int, float)) for k in "xy") else None,
+            }
+        else:
+            enter = (
+                a["action"] == "type"
+                and str(a.get("text")).endswith("\n")
+                or a["action"] == "key"
+                and str(a.get("keys")).lower().split("+")[-1].strip() in ("enter", "return")
+            )
+            text = self._typed + (str(a.get("text")) if a["action"] == "type" else "")
+            if not (enter and text.strip() and CHATS.search(f"{win.get('app_name')} {win.get('wm_class')} {where}")):
+                return None
+            send = {"what": "enter", "at": None}
+        text = self._typed + (str(a.get("text")) if a["action"] == "type" else "")
+        send.update(where=where, text=" ".join(text.lower().split()), held=False)
+        for old in self._sent:
+            if (
+                old["where"] == where
+                and (
+                    old["what"] == send["what"]
+                    or old["at"]
+                    and send["at"]
+                    and math.dist(old["at"], send["at"]) <= DEAD_RADIUS
+                )
+                and send["text"] in ("", old["text"])
+            ):
+                if not old["held"]:
+                    old["held"] = True
+                    raise AgentError(
+                        "held back: this already went out once in this task, and the screen changed after it. Look whether it "
+                        "arrived; if so, go on or say done. Only if the screen shows that it failed, do it again now"
+                    )
+                old["held"] = False
+        return send
+
     def act(self, frame: Frame, a: dict) -> str:
+        """One action. What is typed and sent is remembered, so that nothing goes out twice by mistake."""
+        send = self._once(a, self._focused() or {}) if a["action"] in ("click", "type", "key") else None
+        if a["action"] in ("type", "draw", "drag") or a["action"] == "key" and not HARMLESS.search(str(a.get("keys"))):
+            self.edited = time.time()
+        if may_save(a):
+            self.saving = time.time()
+        result = self._act(frame, a)
+        if send:
+            self._sending.append(send)
+            self._typed = ""
+        elif a["action"] == "type":
+            self._typed = (self._typed + str(a.get("text")))[-2000:]
+        return result
+
+    def _act(self, frame: Frame, a: dict) -> str:
         kind = a["action"]
         if kind in ("type", "key"):
             win = self._focused()
@@ -907,6 +995,8 @@ class Agent:
                         f"nothing drawn: {colour} cannot be seen on the white canvas. Take light gray or light brown"
                     )
                 self._pick_colour(colour)
+            if len(line) > 2 and line[0] != line[-1] and self._shape_tool():
+                line.append(line[0])  # an open shape is not finished in there: the next one becomes a part of it
             self.call("Path", smooth(line) if a.get("curve") else line)
             result = f"drew a line through {len(line)} points" + (f" in {colour}" if colour else "")
         elif kind == "open":
@@ -1002,6 +1092,13 @@ class Agent:
             return ""
         return min(COLOURS, key=lambda n: math.dist(COLOURS[n], mid))
 
+    def _shape_tool(self) -> bool:
+        now = self.grab()
+        if not self._paint_colour(now):
+            return False
+        red, green, blue = now.full.convert("RGB").getpixel(SHAPE_TOOL)
+        return red > 180 and red - blue > 100 and red - green > 60
+
     def _wait(self, seconds: float) -> None:
         """The last wait of a step ends early when something has appeared and stands still: it may be gone again soon."""
         if not self.ending or seconds <= 0.5:
@@ -1058,7 +1155,13 @@ class Agent:
         return names[:most]
 
     def _files_line(self) -> str:
-        return ", ".join(self.wrote(self.began)) or "none"
+        """What the disk knows. Also whether that includes the last typing: a dot in the title is easily misread."""
+        saved = self.wrote(self.edited, most=3) if 0 < self.edited <= self.saving else []
+        return (", ".join(self.wrote(self.began)) or "none") + (
+            f". Nothing was typed after the last save of {', '.join(saved)}: it holds everything, whatever marker you think the title shows"
+            if saved
+            else ""
+        )
 
     def _messages(self, task: str, frame: Frame, history: list[str], note: str) -> list:
         home = os.path.expanduser("~").rstrip("/")
@@ -1170,7 +1273,7 @@ class Agent:
     def _run(self, task: str) -> dict:
         started = self.clock()
         self.began = time.time()
-        self.task = task
+        self.task, self._typed, self._sent, self.edited, self.saving = task, "", [], 0.0, 0.0
         history: list[str] = []
         note = ""
         bad_replies = 0
@@ -1196,6 +1299,7 @@ class Agent:
             for words in self.inbox.take():
                 self.said.append(words)
                 self.task = self._whole(task)
+                self._sent.clear()  # "send it again" must work
                 history.append(f'the user said: "{words}"')
                 note = f'The user just said: "{words}". Follow that now'
                 dead, stuck, rejected, dead_acts = 0, 0, 0, []
@@ -1293,7 +1397,7 @@ class Agent:
                     )
                 continue
             before = frame
-            results, refused, acted = [], False, time.time()
+            results, refused, acted, self._sending = [], False, time.time(), []
             try:
                 for a in acts:
                     if a["action"] in TERMINAL_STATUS or self.inbox.pending() or self.should_stop():
@@ -1313,6 +1417,11 @@ class Agent:
             frame = self.settle(self.grab())
             late, wrote = self.clock() + self.late, []
             saving = any(may_save(x) for x in acts[: len(results)])
+            end = self.clock() + 3.0
+            while saving and half_saved(acted - 0.02) and self.clock() < end and not self.inbox.pending():
+                self.sleep(0.2)
+                if not half_saved(acted - 0.02):
+                    frame = self.settle(self.grab())
             while (
                 not changed(before.digest, frame.digest)
                 and not (wrote := saving and self.wrote(acted - 0.02, most=3))
@@ -1325,6 +1434,8 @@ class Agent:
                 frame = self.grab()
             moved = changed(before.digest, frame.digest)
             wrote = wrote or saving and self.wrote(acted - 0.02, most=3)
+            if moved:
+                self._sent += self._sending
             sig = json.dumps(acts, sort_keys=True)
             stuck = stuck + 1 if (not moved and sig == last_sig) or note_err and sig == last_sig else 0
             only_wait = all(x["action"] == "wait" for x in acts)

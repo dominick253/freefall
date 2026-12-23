@@ -46,7 +46,8 @@ there is no telemetry and no second service.
 
 Your requests and what was done are logged in
 `~/.local/state/freefall/assistant.jsonl`, readable only by you and capped at
-about 4 MB. That includes text you asked it to type, so do not dictate passwords.
+about 4 MB. What it types is not logged, only how long it was (a path in your home
+folder stays readable); your request is kept as you gave it, so do not dictate passwords.
 
 ## What is in the folder
 
@@ -67,7 +68,8 @@ about 4 MB. That includes text you asked it to type, so do not dictate passwords
 ## While it works
 
 You can type or speak at any time. What you say steers the running job ("make it
-blue instead"), a question is answered, and "stop" ends it at once. There is no
+blue instead"), a question is answered, and "stop" ends it at once; `freefall-agent stop`
+does the same from any terminal, for one desktop or all of them. There is no
 step limit: a job ends when it is finished, when you stop it, or when the agent
 sees that it is going in circles and says so.
 

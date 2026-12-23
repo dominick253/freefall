@@ -75,10 +75,74 @@ def journal_path() -> Path | None:
     return path
 
 
+_TYPED: collections.deque = collections.deque(maxlen=300)  # what was typed since the start, in memory only
+_TYPE_NOTE = re.compile(
+    r'("text": ")((?:[^"\\]|\\.)*)'
+)  # an action in the agent's notes, which may be cut off in the middle
+
+
+def _placeholder(text: str) -> str:
+    return f"[typed {len(text)} chars]"
+
+
+def _loggable(text: str) -> bool:
+    """A path in the home folder is no secret, and the log is what "it saved it somewhere else" is found out from."""
+    return text.startswith((f"{Path.home()}/", "~/"))
+
+
+def _remember_typed(text) -> None:
+    """The log must not show this from now on, whole or a line of it."""
+    if isinstance(text, str) and not _loggable(text):
+        for part in dict.fromkeys(
+            (text.strip(), *(line.strip() for line in text.splitlines() if len(line.strip()) >= 6))
+        ):
+            if len(part) >= 3 and part not in _TYPED:
+                _TYPED.append(part)
+
+
+def without_typed(event: str, payload: dict) -> dict:
+    """What FreeFall typed (a password, a message) never reaches the log, only how long it was. What was asked stays."""
+    if event in ("user", "heard"):
+        return payload
+    for action in payload.get("actions") or []:
+        if isinstance(action, dict) and action.get("action") == "type":
+            _remember_typed(action.get("text"))
+    if event == "tool" and payload.get("name") == "type_text":
+        _remember_typed((payload.get("args") or {}).get("text"))
+    words = sorted(
+        {w for t in _TYPED for w in (t, json.dumps(t)[1:-1], json.dumps(t, ensure_ascii=False)[1:-1])},
+        key=len,
+        reverse=True,
+    )
+    seen = re.compile(
+        "|".join(rf"(?<!\w){re.escape(w)}(?!\w)" if len(w) < 6 else re.escape(w) for w in words) or "(?!)"
+    )
+
+    def clean(value, key: str = ""):
+        if isinstance(value, dict):
+            typed = value.get("action") == "type" or key == "args" and payload.get("name") == "type_text"
+            return {
+                k: _placeholder(v) if typed and k == "text" and isinstance(v, str) and not _loggable(v) else clean(v, k)
+                for k, v in value.items()
+            }
+        if isinstance(value, (list, tuple)):
+            return [clean(v) for v in value]
+        if not isinstance(value, str) or key == "task":
+            return value
+        value = _TYPE_NOTE.sub(lambda m: m[0] if _loggable(m[2]) else m[1] + _placeholder(m[2]), value)
+        value = re.sub(
+            r'(\bType ")(.*)(" in )', lambda m: m[1] + _placeholder(m[2]) + m[3], value, flags=re.S
+        )  # the gate's question
+        return seen.sub(lambda m: _placeholder(m[0]), value)
+
+    return clean(payload)
+
+
 def journal_write(event: str, payload: dict) -> None:
     path = journal_path()
     if path is None:
         return
+    payload = without_typed(event, payload)
     row = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "event": event}
     row.update(payload)
     try:
@@ -1940,7 +2004,7 @@ def build_ui(cfg: dict) -> int:
                             "confirm": question,
                             "inbox": inbox,
                             "say": tell,
-                            "should_stop": lambda: desk_ui["stop"],
+                            "should_stop": lambda: desk_ui["stop"] or desk_on and seats[no].stopped(),
                             **({"hold": desk_held} if desk_on else {}),
                         },
                     )

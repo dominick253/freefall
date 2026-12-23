@@ -1,9 +1,12 @@
 """FreeFall's own desktop, shown as picture in picture, never interrupting the user."""
 
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from xml.etree import ElementTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "clients/linux-desk"))
 import ff_vdesk as V  # noqa: E402
@@ -81,13 +84,46 @@ class EnvTests(unittest.TestCase):
 class LauncherTests(unittest.TestCase):
     """The desktop's Chrome launchers must start FreeFall's signed-in Chrome, whichever .desktop name is the default."""
 
-    SRC = (Path(__file__).resolve().parents[2] / "clients/linux-desk" / "share/desktop/freefall-desktop").read_text()
+    PATH = Path(__file__).resolve().parents[2] / "clients/linux-desk/share/desktop/freefall-desktop"
+    SRC = PATH.read_text()
 
     def test_no_crash_reporter_greets_after_a_restart(self):
         self.assertIn("MOZ_CRASHREPORTER_DISABLE=1", self.SRC)
         # what the apps get is the env file, not the desktop's own environment: it was missing there
         listed = next(l for l in self.SRC.splitlines() if l.strip().startswith("for v in XDG_RUNTIME_DIR"))
         self.assertIn(" MOZ_CRASHREPORTER_DISABLE", listed)
+
+    def test_libreoffice_starts_without_questions(self):
+        """2026-12-23: the desktop had ended with a sheet open; the next task spent 3 of its 5 steps on "Document Recovery",
+        "discard?", "Tip of the Day" and "keep this format?"."""
+        item = '<item oor:path="/org.openoffice.Office.{}"><prop oor:name="{}" oor:op="fuse"><value>{}</value></prop></item>'
+        tip = item.format("Common/Misc", "ShowTipOfTheDay", "true")
+        keep = item.format("Common/Misc", "FirstRun", "false")
+        lost = '<item oor:path="/org.openoffice.Office.Recovery/RecoveryList"><node oor:name="recovery_item_1" oor:op="replace"></node></item>'
+        crash = item.format("Recovery/RecoveryInfo", "Crashed", "true")
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "registrymodifications.xcu"
+            f.write_text(
+                "\n".join(
+                    ('<?xml version="1.0"?>', '<oor:items xmlns:oor="x">', keep, tip, lost, crash, "</oor:items>")
+                )
+            )
+            for _ in range(2):  # it runs at every start
+                subprocess.run(
+                    ["bash", str(self.PATH), "office", str(f)],
+                    check=True,
+                    env={"PATH": os.environ["PATH"], "HOME": tmp, "XDG_RUNTIME_DIR": tmp},
+                )
+            now = f.read_text()
+        ElementTree.fromstring(now)
+        self.assertIn(keep, now)
+        self.assertNotIn("Recovery", now)
+        for part, name in (
+            ("Common/Misc", "ShowTipOfTheDay"),
+            ("Common/Misc", "UseLocking"),
+            ("Common/Save/Document", "WarnAlienFormat"),
+        ):
+            self.assertEqual((1, 1), (now.count(name), now.count(item.format(part, name, "false"))), name)
 
     def test_both_chrome_launchers_are_replaced(self):
         self.assertIn("google-chrome.desktop com.google.Chrome.desktop", self.SRC)

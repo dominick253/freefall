@@ -1131,6 +1131,56 @@ class JournalTests(unittest.TestCase):
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             self.assertEqual(len(path.read_text().splitlines()), 2)
 
+    def journal(self, *rows) -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "j"
+            with mock.patch.dict(os.environ, {"FREEFALL_ASSISTANT_JOURNAL": str(path)}):
+                for event, data in rows:
+                    ffa.journal_write(event, data)
+            for line in path.read_text().splitlines():
+                json.loads(line)
+            return path.read_text()
+
+    def test_what_it_types_is_not_in_the_log(self):
+        """Upstream d9516ed: only the length is kept; the agent's own notes about it are cleaned as well."""
+        typed = 'S3cret "pass" wörd\n'
+        acts = [{"action": "click", "target": "Password", "x": 1, "y": 2}, {"action": "type", "text": typed}]
+        log = f"1. saw: x | did: {json.dumps(acts)[:260]} -> typed 19 chars"
+        out = self.journal(
+            ("step", {"step": 1, "saw": 'field shows S3cret "pass" wörd', "actions": acts, "result": "typed 19 chars"}),
+            (
+                "tool",
+                {"name": "computer", "args": {"task": "log in"}, "ok": True, "result": {"ok": True, "log": [log]}},
+            ),
+            (
+                "tool",
+                {"name": "type_text", "args": {"text": "hunter2!", "app": "x"}, "ok": True, "result": {"ok": True}},
+            ),
+        )
+        for secret in ("S3cret", "wörd", "w\\u00f6rd", "hunter2"):
+            self.assertNotIn(secret, out)
+        self.assertIn("[typed 19 chars]", out)
+        self.assertIn("Password", out)
+        self.assertEqual(acts[1]["text"], typed)  # the running task still has it
+
+    def test_a_long_text_cut_off_in_the_notes_is_not_in_the_log_either(self):
+        note = json.dumps([{"action": "type", "text": "Dear Sam, the plan is this " * 20}])[:120]
+        self.assertNotIn(
+            "Dear Sam", self.journal(("tool", {"name": "computer", "args": {}, "result": {"log": [note]}}))
+        )
+
+    def test_requests_and_paths_stay_readable_in_the_log(self):
+        """What was asked and where a file went is what "it does not work" is found out from."""
+        path = f"{Path.home()}/Documents/list.txt\n"
+        out = self.journal(
+            ("step", {"actions": [{"action": "type", "text": path}, {"action": "type", "text": "done"}]}),
+            ("user", {"text": "write done in list.txt"}),
+            ("step", {"saw": "undone work", "actions": []}),
+        )
+        self.assertIn("Documents/list.txt", out)
+        self.assertIn("write done in list.txt", out)
+        self.assertIn("undone work", out)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

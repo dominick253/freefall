@@ -11,6 +11,7 @@
   freefall-agent logins                  take over new sign-ins from the owner's Chrome now
   freefall-agent browser                 start the main desktop's Chrome if it is not running
   freefall-agent desks                   which agent has which desktop
+  freefall-agent stop [N]                end what FreeFall is doing now, on desktop N only (0 = the main one) or everywhere
 
 Every MCP client gets a desktop of its own with its first call (ff_desks.py); the command line works on the main one.
 One desktop = one mouse and keyboard, so whoever uses it takes turns (Seat). The owner outranks everyone: while the user
@@ -620,6 +621,22 @@ class Server:
         return True, [_text(f"{here}. {_desks(self.desks)}")]
 
 
+def _stop(which: list, desks, out) -> int:
+    """The same as the stop button in the window, for every task or for one desktop."""
+    numbers = [str(n) for n in range(desks.count + 1)]
+    if which and which[0] not in numbers:
+        print(f"no desktop {which[0]}: there are {', '.join(numbers)} (0 = the main one)", file=out)
+        return 2
+    ended = []
+    for n in which[:1] or numbers:
+        seat = Seat(desks.runtime, int(n))
+        if task := seat.busy():
+            seat.request_stop()
+            ended.append(f"stopping {task['who']}")
+    print("\n".join(ended) or "nothing is running", file=out)
+    return 0
+
+
 def _desks(desks) -> str:
     rows = [f"{'main' if not t['no'] else t['no']}: {t['who']}" for t in desks.tenants()]
     return f"In use: {'; '.join(rows) or 'none'}. Agents can have {desks.count} at a time."
@@ -647,6 +664,8 @@ def cli(argv: list, host, seat: Seat, out=None, desks=None) -> int:
     if cmd == "desks" and desks:
         print(_desks(desks), file=out)
         return 0
+    if cmd == "stop" and desks:
+        return _stop(rest, desks, out)
     if cmd == "browser":
         host.browser()
         return 0

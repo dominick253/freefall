@@ -351,6 +351,24 @@ class CliTests(unittest.TestCase):
         self.assertEqual(ff_mcp.cli(["open", "nope"], host, seat, out), 1)
         self.assertEqual(ff_mcp.cli(["bogus"], host, seat, out), 2)
 
+    def test_stop_ends_what_runs_from_any_terminal(self):
+        """Upstream 29eb69b: a stop that needs no window, no key and no focus."""
+        import ff_desks
+
+        run, host, out = tempfile.mkdtemp(), FakeHost(), io.StringIO()
+        desks = ff_desks.Desks(run, count=2, room=lambda: True)
+        main, second = ff_mcp.Seat(run), ff_mcp.Seat(run, 2)
+        self.assertEqual(ff_mcp.cli(["stop"], host, main, out, desks), 0)
+        self.assertIn("nothing", out.getvalue().lower())
+        with main.take("the window: a"), second.take("codex: b"):
+            self.assertEqual(ff_mcp.cli(["stop", "2"], host, main, out, desks), 0)
+            self.assertEqual((main.stopped(), second.stopped()), (False, True))
+            self.assertIn("codex: b", out.getvalue())
+            self.assertEqual(ff_mcp.cli(["stop"], host, main, out, desks), 0)
+            self.assertTrue(main.stopped())
+        self.assertEqual(ff_mcp.cli(["stop", "9"], host, main, out, desks), 2)
+        self.assertEqual(host.log, [])  # it takes no turn and starts no desktop
+
 
 if __name__ == "__main__":
     unittest.main()
