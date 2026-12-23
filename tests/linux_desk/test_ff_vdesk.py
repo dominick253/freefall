@@ -93,6 +93,17 @@ class LauncherTests(unittest.TestCase):
         listed = next(l for l in self.SRC.splitlines() if l.strip().startswith("for v in XDG_RUNTIME_DIR"))
         self.assertIn(" MOZ_CRASHREPORTER_DISABLE", listed)
 
+    def test_compact_office_settings_keep_unrelated_properties(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "registrymodifications.xcu"
+            f.write_text('<oor:items xmlns:oor="x"><item oor:path="/org.openoffice.Office.Common/Misc">'
+                         '<prop oor:name="FirstRun"><value>false</value></prop>'
+                         '<prop oor:name="ShowTipOfTheDay"><value>true</value></prop></item></oor:items>')
+            subprocess.run(["bash", str(self.PATH), "office", str(f)], check=True,
+                           env={"PATH": os.environ["PATH"], "HOME": tmp, "XDG_RUNTIME_DIR": tmp})
+            self.assertIn("FirstRun", f.read_text())
+            ElementTree.parse(f)
+
     def test_libreoffice_starts_without_questions(self):
         """2026-12-23: the desktop had ended with a sheet open; the next task spent 3 of its 5 steps on "Document Recovery",
         "discard?", "Tip of the Day" and "keep this format?"."""

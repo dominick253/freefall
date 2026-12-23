@@ -13,13 +13,49 @@ SCREEN=wayland-7${TAG#-}
 SIZE=${FREEFALL_DESK_SIZE:-1280x720}
 APP=${FREEFALL_APP:-/opt/freefall/app}
 office_quiet() {  # FILE: LibreOffice's settings, so that it starts with the sheet and not with questions
-  # What was open when the desktop ended is not offered again; LibreOffice's own copies stay in the profile's backup folder.
-  sed -i -E '/oor:path="\/org\.openoffice\.Office\.Recovery\/Recovery(List|Info)"/d' "$1"
-  # UseLocking: its lock files are hidden ones, which a snap may not write in the home folder; with them it cannot save there
-  # at all. WarnAlienFormat: "keep this format?" after every save as .xlsx or .csv, although the name says it.
-  for p in Common/Misc:UseLocking Common/Misc:ShowTipOfTheDay Common/Save/Document:WarnAlienFormat; do
-    sed -i "/<prop oor:name=\"${p#*:}\"/d; s#</oor:items>#<item oor:path=\"/org.openoffice.Office.${p%:*}\"><prop oor:name=\"${p#*:}\" oor:op=\"fuse\"><value>false</value></prop></item>\n&#" "$1"
-  done
+  python3 -I - "$1" <<'OFFICE'
+import os
+import sys
+import tempfile
+from pathlib import Path
+from xml.dom import minidom
+from xml.parsers.expat import ExpatError
+
+path = Path(sys.argv[1])
+try:
+    doc = minidom.parse(str(path))
+except ExpatError:
+    sys.exit("Invalid LibreOffice profile, leaving settings unchanged")
+root = doc.documentElement
+if root.tagName != "oor:items":
+    sys.exit("Unexpected LibreOffice profile, leaving settings unchanged")
+prefix = "/org.openoffice.Office."
+settings = {"Common/Misc": ("UseLocking", "ShowTipOfTheDay"), "Common/Save/Document": ("WarnAlienFormat",)}
+for item in list(root.childNodes):
+    if item.nodeName != "item":
+        continue
+    section = item.getAttribute("oor:path").removeprefix(prefix)
+    if section in ("Recovery/RecoveryList", "Recovery/RecoveryInfo"):
+        root.removeChild(item)
+    elif section in settings:
+        for prop in list(item.childNodes):
+            if prop.nodeName == "prop" and prop.getAttribute("oor:name") in settings[section]:
+                item.removeChild(prop)
+        if not any(n.nodeType == n.ELEMENT_NODE for n in item.childNodes):
+            root.removeChild(item)
+for section, names in settings.items():
+    for name in names:
+        item = root.appendChild(doc.createElement("item"))
+        item.setAttribute("oor:path", prefix + section)
+        prop = item.appendChild(doc.createElement("prop"))
+        prop.setAttribute("oor:name", name)
+        prop.setAttribute("oor:op", "fuse")
+        prop.appendChild(doc.createElement("value")).appendChild(doc.createTextNode("false"))
+with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+    target = Path(tmp) / path.name
+    target.write_bytes(doc.toxml(encoding="utf-8"))
+    os.replace(target, path)
+OFFICE
 }
 if [ "${1:-}" = office ]; then office_quiet "$2"; exit; fi
 if [ "${1:-}" = snap ]; then
