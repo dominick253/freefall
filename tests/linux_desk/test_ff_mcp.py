@@ -72,6 +72,16 @@ def call(name, args=None, **params):
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_unknown_cancel_cannot_suppress_a_future_call(self):
+        out = talk(FakeHost(), {"method": "notifications/cancelled", "params": {"requestId": 1}}, call("freefall_see"))
+        self.assertEqual([m["id"] for m in out], [1])
+
+    def test_bad_params_leave_the_next_browser_call_usable(self):
+        bad = {**call("freefall_see"), "params": ["invalid"]}
+        out = talk(FakeHost(), bad, {**call("freefall_see"), "id": 2})
+        self.assertEqual([m["id"] for m in out], [1, 2])
+        self.assertEqual(out[0]["error"]["code"], -32602)
+
     def test_handshake_echoes_a_known_version_and_lists_tools(self):
         out = talk(
             FakeHost(),

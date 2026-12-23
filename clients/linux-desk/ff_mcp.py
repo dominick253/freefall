@@ -392,8 +392,9 @@ class Server:
         self._closed_idle = self._tabs = False  # _tabs: we have tabs open in the shared Chrome
         self._write = threading.Lock()
         self._jobs: queue.Queue = queue.Queue()  # tool calls, one after the other; everything else is answered at once
-        self._cancelled: set = set()
-        self._running = None  # id of the call that runs now
+        self._pending: dict = {}
+        self._pending_lock = threading.Lock()
+        self._running = threading.Event()
         self._gone = False
 
     def send(self, msg: dict) -> None:
@@ -403,7 +404,7 @@ class Server:
 
     def called_off(self) -> bool:
         """The client cancelled this call, or went away."""
-        return self._gone or self._running in self._cancelled
+        return self._gone or self._running.is_set()
 
     def _work(self) -> None:
         while True:
@@ -414,12 +415,20 @@ class Server:
                 continue
             if msg is None:
                 return
-            self._running = msg["id"]
-            if msg["id"] in self._cancelled:
-                continue
-            reply = self.answer(msg["method"], msg.get("params") or {})
-            if msg["id"] not in self._cancelled:
-                self.send({"id": msg["id"], **reply})
+            request_id = msg["id"]
+            with self._pending_lock:
+                self._running = self._pending[request_id][0]
+            try:
+                if self._running.is_set():
+                    continue
+                reply = self.answer(msg["method"], msg.get("params") or {})
+            finally:
+                with self._pending_lock:
+                    self._pending[request_id].pop(0)
+                    if not self._pending[request_id]:
+                        del self._pending[request_id]
+            if not self._running.is_set():
+                self.send({"id": request_id, **reply})
 
     def serve(self, lines) -> None:
         worker = threading.Thread(target=self._work, daemon=True)
@@ -493,9 +502,22 @@ class Server:
                 continue
             if not isinstance(msg, dict) or "method" not in msg:
                 continue
+            if "id" in msg and type(msg["id"]) not in (int, str):
+                self.send({"id": None, "error": {"code": -32600, "message": "invalid request id"}})
+                continue
+            params = msg.get("params", {})
+            if not isinstance(params, dict):
+                if "id" in msg:
+                    self.send({"id": msg["id"], "error": {"code": -32602, "message": "expected named parameters"}})
+                continue
             if msg["method"] == "notifications/cancelled":
-                self._cancelled.add((msg.get("params") or {}).get("requestId"))
+                target = params.get("requestId")
+                with self._pending_lock:
+                    if type(target) in (int, str) and target in self._pending:
+                        self._pending[target][0].set()
             elif msg["method"] == "tools/call" and "id" in msg:
+                with self._pending_lock:
+                    self._pending.setdefault(msg["id"], []).append(threading.Event())
                 self._jobs.put(msg)
             elif "id" in msg:
                 self.send({"id": msg["id"], **self.answer(msg["method"], msg.get("params") or {})})
@@ -517,7 +539,8 @@ class Server:
         if method == "tools/list":
             return {"result": {"tools": [t for t in TOOLS if self.offered(t["name"])]}}
         if method == "tools/call":
-            token = (params.get("_meta") or {}).get("progressToken")
+            meta = params.get("_meta")
+            token = meta.get("progressToken") if isinstance(meta, dict) else None
             try:
                 ok, content = self.call(str(params.get("name")), params.get("arguments") or {}, token)
                 if self._closed_idle and self.lease and self.lease.no:
