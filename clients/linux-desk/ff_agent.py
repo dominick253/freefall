@@ -850,7 +850,7 @@ class Agent:
             send = {"what": "enter", "at": None}
         text = self._typed + (str(a.get("text")) if a["action"] == "type" else "")
         send.update(where=where, text=" ".join(text.lower().split()), held=False)
-        for old in self._sent:
+        for index, old in enumerate(self._sending + self._sent):
             if (
                 old["where"] == where
                 and (
@@ -861,6 +861,8 @@ class Agent:
                 )
                 and send["text"] in ("", old["text"])
             ):
+                if index < len(self._sending):
+                    raise AgentError("held back: already pressed in this step. Check the screen before retrying")
                 if not old["held"]:
                     old["held"] = True
                     raise AgentError(
@@ -872,6 +874,8 @@ class Agent:
 
     def act(self, frame: Frame, a: dict) -> str:
         """One action. What is typed and sent is remembered, so that nothing goes out twice by mistake."""
+        if a["action"] in ("click", "double_click") and SENDS.search(str(a.get("target"))):
+            a = {**a, "action": "click", "count": 1}
         send = self._once(a, self._focused() or {}) if a["action"] in ("click", "type", "key") else None
         if a["action"] in ("type", "draw", "drag") or a["action"] == "key" and not HARMLESS.search(str(a.get("keys"))):
             self.edited = time.time()
@@ -1075,7 +1079,7 @@ class Agent:
             f'path ending in \\n, like "{home}/Documents/name.txt\\n". No click into the Name field, on folders or on Save.\n'
         )
 
-    def _paint_colour(self, frame: Frame) -> str:
+    def _paint_colour(self, frame: Frame, exact: bool = False) -> str:
         """The colour set in the paint app, read from its little square; "" if this is not that app where it always sits.
         The model misreads that square (Benchmark: light gray was "still red" for 60 steps)."""
         win = self._focused() or {}
@@ -1090,7 +1094,8 @@ class Agent:
         mid = sorted(spots, key=sum)[4]
         if max(math.dist(p, mid) for p in spots) > 40:
             return ""
-        return min(COLOURS, key=lambda n: math.dist(COLOURS[n], mid))
+        name = min(COLOURS, key=lambda n: math.dist(COLOURS[n], mid))
+        return "another colour" if exact and math.dist(COLOURS[name], mid) > 12 else name
 
     def _shape_tool(self) -> bool:
         now = self.grab()
@@ -1117,7 +1122,7 @@ class Agent:
 
     def _pick_colour(self, name: str) -> None:
         """Set the paint app's colour with the mouse, in its own palette, and look whether it took."""
-        now = self._paint_colour(self.grab())
+        now = self._paint_colour(self.grab(), exact=True)
         if not now or name not in SWATCHES:
             raise AgentError(
                 "a draw can only pick its colour in the paint app, in a full-size window in front: set it by hand"
@@ -1133,7 +1138,7 @@ class Agent:
                 self.call("Click", *(float(v) for v in step), 1, 1)
             self.sleep(0.15)
         for _ in range(8):
-            if self._paint_colour(self.grab()) == name:
+            if self._paint_colour(self.grab(), exact=True) == name:
                 return
             self.sleep(0.1)
         raise AgentError(f"nothing drawn: the colour did not become {name}. Look at the palette and set it by hand")

@@ -1053,6 +1053,14 @@ class SentOnceTests(unittest.TestCase):
         desk, _ = self.run_it([self.SEND], [self.SEND], [self.SEND])
         self.assertEqual(self.clicks(desk), 2)
 
+    def test_two_send_clicks_in_one_batch_only_press_once(self):
+        desk, _ = self.run_it([self.SEND, self.SEND])
+        self.assertEqual(self.clicks(desk), 1)
+
+    def test_double_click_on_send_is_a_single_press(self):
+        desk, _ = self.run_it([{**self.SEND, "action": "double_click"}])
+        self.assertEqual([c[-1] for c in desk.calls if c[0] == "Click"], [1])
+
     def test_a_new_message_goes_out_at_once(self):
         hello, bye = {"action": "type", "text": "hello"}, {"action": "type", "text": "bye"}
         desk, _ = self.run_it([hello, self.SEND], [bye, self.SEND])
@@ -1645,6 +1653,14 @@ class DrawColourTests(PaintFactsTests):
         a = agent(desk, None)
         a.act(a.grab(), {**self.SHAPE, "color": "red"})
         self.assertFalse([c for c in desk.calls if c[0] == "Click"])
+
+    def test_a_colour_that_only_looks_like_it_is_picked_properly(self):
+        """2026-12-23: after "swap colours" the square held a half see-through pale yellow; that passed for yellow."""
+        for name, near in (("yellow", (255, 255, 128)), ("red", (204, 0, 0))):
+            desk = self.paint(near)
+            a = agent(desk, None)
+            a.act(a.grab(), {**self.SHAPE, "color": name})
+            self.assertIn(("Click", *map(float, ff_agent.SWATCHES[name]), 1, 1), desk.calls)
 
     def test_every_colour_can_be_picked(self):
         for name in ff_agent.COLOURS:
