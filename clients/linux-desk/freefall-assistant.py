@@ -1816,6 +1816,20 @@ def trace_enabled() -> bool:
     return os.environ.get("FREEFALL_ASSISTANT_TRACE", "").strip() not in ("", "0")
 
 
+def switch_picture(ui: dict, no: int) -> None:
+    """Immediately disconnect input from the previous view, even if the next desktop takes a while."""
+    ui.update(view=no, shown=None, visible_stream=None, connection=None, touched=0.0)
+    ui["down"].clear()
+    if ui["picture"] is not None:
+        ui["picture"].set_paintable(None)
+
+
+def input_stream(ui: dict):
+    """Only the stream currently displayed can receive mouse and keyboard events."""
+    stream = ui["stream"]
+    return stream if ui.get("visible_stream") is stream else None
+
+
 def build_ui(cfg: dict) -> int:
     import gi
 
@@ -2200,7 +2214,7 @@ def build_ui(cfg: dict) -> int:
         """Put another desktop in the picture; the user's mouse, keyboard and stop button then act on that one."""
         if no == desk_ui["view"]:
             return
-        desk_ui.update(view=no, shown=None)
+        switch_picture(desk_ui, no)
         set_status("one moment")
         GLib.idle_add(lambda: show_agent() and False)
         threading.Thread(target=first_open, daemon=True).start()
@@ -2254,7 +2268,7 @@ def build_ui(cfg: dict) -> int:
         return desk_ui["view"] == desk_ui["mine"] and time.monotonic() - desk_ui["touched"] < 2.5
 
     def desk_input(kind: str, *args) -> None:
-        stream = desk_ui["stream"]
+        stream = input_stream(desk_ui)
         if stream is None:
             return
         if time.monotonic() - desk_ui["touched"] > 0.3:
@@ -2348,6 +2362,8 @@ def build_ui(cfg: dict) -> int:
             if no != desk_ui["view"]:
                 return False  # the user has already chosen another one
             Gst.init(None)
+            connection = object()
+            desk_ui.update(connection=connection, visible_stream=None)
             desk_ui["size"], desk_ui["env"] = got["size"], got["env"].get("DBUS_SESSION_BUS_ADDRESS")
             if desk_ui["pipeline"] is not None:
                 desk_ui["pipeline"].set_state(Gst.State.NULL)
@@ -2357,10 +2373,15 @@ def build_ui(cfg: dict) -> int:
             desk_ui["dead"] = False
 
             def picture_died(_bus, message) -> None:
+                if desk_ui.get("connection") is not connection:
+                    return
                 journal_write("desk", {"picture": str(message.parse_error()[0])[:200]})
+                desk_ui["visible_stream"] = None
                 desk_ui["dead"] = True  # heal_desk() brings it back
 
             def on_node(node: int) -> None:
+                if desk_ui.get("connection") is not connection:
+                    return
                 pipe = Gst.parse_launch(
                     f"pipewiresrc path={node} keepalive-time=1000 ! queue max-size-buffers=2 leaky=downstream "
                     "! videoconvert ! gtk4paintablesink name=sink sync=false"
@@ -2371,12 +2392,14 @@ def build_ui(cfg: dict) -> int:
                 watch.connect("message::error", picture_died)
                 pipe.set_state(Gst.State.PLAYING)
                 desk_ui["pipeline"] = pipe
+                desk_ui["visible_stream"] = desk_ui["stream"]
                 set_status("ready")
                 journal_write("desk", {"node": node, "size": list(got["size"])})
 
             try:
                 desk_ui["stream"] = ff_vdesk.DeskStream(got["env"], on_node)
             except Exception as exc:  # noqa: BLE001
+                desk_ui.update(connection=None, dead=True)
                 set_status(f"no live picture: {exc}"[:120])
                 journal_write("desk", {"error": str(exc)[:300]})
             return False

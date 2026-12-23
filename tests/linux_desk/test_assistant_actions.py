@@ -24,6 +24,23 @@ assert spec.loader is not None
 spec.loader.exec_module(ffa)
 
 
+class DesktopSwitchTests(unittest.TestCase):
+    def test_switch_blocks_input_until_the_new_picture_is_ready(self):
+        old, new = mock.Mock(), mock.Mock()
+        ui = dict(view=0, stream=old, picture=mock.Mock(), down={50}, touched=123)
+        ffa.switch_picture(ui, 1)
+        self.assertIsNone(ffa.input_stream(ui))
+        ui["picture"].set_paintable.assert_called_once_with(None)
+        self.assertFalse(ui["down"])
+        self.assertEqual(ui["touched"], 0)
+        ui["stream"] = new
+        self.assertIsNone(ffa.input_stream(ui))
+        ui["visible_stream"] = old
+        self.assertIsNone(ffa.input_stream(ui))
+        ui["visible_stream"] = new
+        self.assertIs(ffa.input_stream(ui), new)
+
+
 class FakeApp:
     def __init__(self, app_id, name, generic="", keywords=(), exe="", show=True):
         self.app_id, self.name, self.generic = app_id, name, generic
