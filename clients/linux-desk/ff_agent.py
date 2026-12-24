@@ -489,7 +489,9 @@ FILES = re.compile(
     r"\.(txt|md|pdf|docx?|od[tsp]|rtf|xlsx?|pptx?|csv|png|jpe?g|gif|svg|webp|mp[34]|zip|py|html?|json|xml|log)\b", re.I
 )
 FILE_LISTS = re.compile(r"nautilus|\b(files|thunar|dolphin|nemo|caja|pcmanfm)\b|desktop-icons", re.I)
-FILE_DIALOG = re.compile(r"^(open|save|select|choose|export|insert)\b", re.I)
+FILE_DIALOG = re.compile(
+    r"^(open|save|select|choose|export|insert)(?:$| as\b| (?:an? |the )?(?:files?|folders?|documents?|images?)\b)", re.I
+)
 EDITORS = re.compile(r"libreoffice|soffice|gedit|text ?editor|\b(writer|calc|impress|kate|code)\b", re.I)
 CHANGES = re.compile(
     r"\b(paste|cut|insert|undo|redo|delete|remove|replace|fill|bold|italic|underline|format|sort)\b", re.I
@@ -516,9 +518,11 @@ def sends(a: dict, win: dict) -> bool:
         return False
     if re.search(r"\bfolder\b|\bin the (file )?list\b", target, re.I):
         return False
-    bare = re.sub(r"^\W*(the\s+)?", "", target, flags=re.I)
-    first = SENDS.match(bare)
-    return bool(first and not re.match(r"[.\-_]\w", bare[first.end() :]) or not FILES.search(target))
+    # A verb followed by a filename can have a prefix ("Blue Send report.pdf").
+    # A filename ending in the verb ("Blog post.odt") is still an attachment.
+    return not FILES.search(target) or any(
+        not re.match(r"[.\-_]\w", target[m.end() :]) and FILES.search(target, m.end()) for m in SENDS.finditer(target)
+    )
 
 
 def is_dead(a: dict, steps: list[list[dict]]) -> bool:

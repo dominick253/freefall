@@ -1115,6 +1115,17 @@ class SentOnceTests(unittest.TestCase):
             for kind in ("click", "double_click"):
                 self.assertEqual(self.presses(kind, name, web), [1], (kind, name))
 
+    def test_checkout_title_is_not_a_file_picker(self):
+        web = ("firefox_firefox", "Choose payment method - Mozilla Firefox")
+        for kind in ("click", "double_click"):
+            self.assertEqual(self.presses(kind, "Review and pay", web), [1])
+        picker = ("firefox_firefox", "Choose Files to Upload")
+        self.assertEqual(self.presses("double_click", "Send report.pdf", picker), [2, 2])
+
+    def test_described_send_action_with_a_filename(self):
+        web = ("chromium", "Inbox - Chromium")
+        self.assertEqual(self.presses("double_click", "Blue Send report.pdf", web), [1])
+
     def test_files_cells_and_words_are_no_buttons_where_there_are_none(self):
         for win in (
             ("org.gnome.Nautilus", "Documents"),
