@@ -1467,7 +1467,7 @@ _SAYS_DONE = re.compile(
 # "it can't be turned on", "nothing was deleted": no claim. Only with helping words in between: "I could not find the
 # switch but it is turned on" is one.
 _DENIED = re.compile(
-    r"(n['\u2019]t|\b(not|never|cannot|nothing|none))(\s+(be|been|being|was|were|is|are|get|got|have|has|had|yet|actually))*\s*$",
+    r"(n['\u2019]t|\b(not|never|cannot|nothing|none( of (the|them|these|those|your)( \w+)?)?|no \w+))(\s+(currently|successfully|properly|be|been|being|was|were|is|are|get|got|have|has|had|yet|actually))*\s*$",
     re.I,
 )
 _NOTHING = re.compile(r"^(nothing|none|not)\b", re.I)

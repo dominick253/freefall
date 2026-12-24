@@ -485,7 +485,10 @@ CHATS = re.compile(
 )
 
 
-FILES = re.compile(r"\.\w{2,5}\b|\b(files?|folders?|documents?|lists?|rows?|photos?|pictures?|icon in)\b", re.I)
+FILES = re.compile(
+    r"\.(txt|md|pdf|docx?|od[tsp]|rtf|xlsx?|pptx?|csv|png|jpe?g|gif|svg|webp|mp[34]|zip|py|html?|json|xml|log)\b|\bfolder\b",
+    re.I,
+)
 CHANGES = re.compile(
     r"\b(paste|cut|insert|undo|redo|delete|remove|replace|fill|bold|italic|underline|format|sort)\b", re.I
 )  # clicks that edit
@@ -495,12 +498,16 @@ HARMLESS = re.compile(
 
 
 def sends(a: dict) -> bool:
-    """A click on a button that sends, not one on "reply.txt" or on the folder "Blog post"."""
+    """A click on what sends or pays, not one on "reply.txt", on a folder or on "Blog post" in a list. In doubt it sends."""
     target = str(a.get("target"))
     if not SENDS.search(target):
         return False
-    button = re.search(r"\bbutton\b", target, re.I)
-    return bool(button or SENDS.fullmatch(target.strip()) or a["action"] == "click" and not FILES.search(target))
+    if re.search(r"\bbutton\b", target, re.I):
+        return True
+    if FILES.search(target) or re.search(r"\bin the (file )?list\b", target, re.I):
+        return False
+    first = SENDS.match(re.sub(r"^\W*(the\s+)?", "", target, flags=re.I))
+    return bool(first or a["action"] == "click" or re.search(r"\bicon\b", target, re.I))
 
 
 def is_dead(a: dict, steps: list[list[dict]]) -> bool:
@@ -889,13 +896,14 @@ class Agent:
         """One action. What is typed and sent is remembered, so that nothing goes out twice by mistake."""
         if a["action"] in ("click", "double_click") and sends(a):
             a = {**a, "action": "click", "count": 1}
-        send = self._once(a, self._focused() or {}) if a["action"] in ("click", "type", "key") else None
+        win = self._focused() or {} if a["action"] in ("click", "type", "key") else {}
+        send = self._once(a, win) if a["action"] in ("click", "type", "key") else None
         if (
             a["action"] in ("type", "draw", "drag")
             or a["action"] == "key"
             and not HARMLESS.search(str(a.get("keys")))
             or a["action"] == "click"
-            and CHANGES.search(str(a.get("target")))
+            and (CHANGES.search(str(a.get("target"))) or "drawing" in str(win.get("wm_class")).lower())
         ):
             self.edited = time.time()
         if may_save(a):

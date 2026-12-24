@@ -1063,12 +1063,32 @@ class SentOnceTests(unittest.TestCase):
 
     def test_a_file_with_a_send_word_in_its_name_still_opens(self):
         """Review: "reply.txt" and "Blog post.odt" got a single click for ever, and that one was held back too."""
-        for name in ("reply.txt", "Blog post.odt", "buy list folder", "post icon in the file list"):
+        for name in ("reply.txt", "Blog post.odt", "buy list folder", "Blog post in the file list"):
             one = {"action": "double_click", "target": name, "x": 640, "y": 500}
             desk, _ = self.run_it([one], [one])
             self.assertEqual([c[-1] for c in desk.calls if c[0] == "Click"], [2, 2], name)
             desk, _ = self.run_it([{**one, "action": "click"}], [{**one, "action": "click"}])
             self.assertEqual(self.clicks(desk), 2, name)
+
+    def test_a_price_or_an_address_does_not_make_a_button_a_file(self):
+        """Review, round 2: "Pay $12.99" and "Send to kim@example.com" could be pressed twice."""
+        for name in (
+            "Pay $12.99",
+            "Send to kim@example.com",
+            "Submit documents",
+            "Send file",
+            "Post photo",
+            "Submit order",
+            "Send message",
+            "Send icon",
+            "the Send icon",
+            "blue send icon",
+        ):
+            for kind in ("click", "double_click"):
+                one = {"action": kind, "target": name, "x": 640, "y": 500}
+                for steps in ([[one], [one]], [[one, one]]):
+                    desk, _ = self.run_it(*steps)
+                    self.assertEqual([c[-1] for c in desk.calls if c[0] == "Click"], [1], (kind, name))
 
     def test_a_new_message_goes_out_at_once(self):
         hello, bye = {"action": "type", "text": "hello"}, {"action": "type", "text": "bye"}
@@ -1529,6 +1549,25 @@ class NothingUnsavedTests(unittest.TestCase):
             self.TYPE, self.SAVE, {"action": "click", "target": "Close the dialog", "x": 300, "y": 300}
         ):
             self.assertIn("Nothing was typed after", told)
+
+    def test_a_click_on_the_canvas_after_the_save_is_not_covered(self):
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"HOME": home}):
+            a = agent(
+                FakeDesktop(
+                    windows=[
+                        {"id": "1", "title": "house.png", "wm_class": "com.github.maoschanz.drawing", "focus": True}
+                    ]
+                ),
+                None,
+            )
+            a.act(a.grab(), dict(self.TYPE))
+            a.act(a.grab(), dict(self.SAVE))
+            time.sleep(0.02)
+            Path(home, "house.png").write_text("x")
+            self.assertIn("Nothing was typed after", a._files_line())
+            time.sleep(0.02)
+            a.act(a.grab(), {"action": "click", "target": "sky area", "x": 300, "y": 300})
+            self.assertNotIn("Nothing was typed after", a._files_line())
 
     def test_a_file_that_appears_without_a_save_proves_nothing(self):
         """A download, or another program: only a save of ours says that the typing is in there."""
