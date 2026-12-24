@@ -640,6 +640,10 @@ class HonestyTests(unittest.TestCase):
             "The file could not be saved because the disk is full.",
             "Nothing was deleted.",
             "It has not been turned off yet.",
+            "No file was saved.",
+            "Night Light isn't currently turned on.",
+            "None of the files were deleted.",
+            "It was not successfully saved.",
         ):
             self.assertEqual(ffa.check_claims(reply, tools), reply)
         for reply in (
