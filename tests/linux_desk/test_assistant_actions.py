@@ -658,6 +658,93 @@ class HonestyTests(unittest.TestCase):
         ):
             self.assertIn("only got part", ffa.check_claims(reply, tools))
 
+    def test_a_garbled_tool_call_is_asked_again_and_never_shown(self):
+        """Seen live 2026-12-24: the raw text of a tool call, or one word over and over, was the answer he got."""
+        broken = [
+            '<invoke_tool_calls>\n<invoke name="computer">\n<parameter name="task">Open Settings</parameter>\n</invoke>',
+            '<tool_call>\n{"name": "computer", "arg',
+            "\n\n".join(["_placeholder"] * 40),
+        ]
+        for bad in broken:
+            asked = []
+
+            def chat(cfg, messages, tools, tool_choice, bad=bad, asked=asked):
+                asked.append(json.dumps(messages))
+                if len(asked) == 1:
+                    return {"content": bad}
+                if len(asked) == 2:
+                    return {
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "c",
+                                "type": "function",
+                                "function": {"name": "computer", "arguments": '{"task": "x"}'},
+                            }
+                        ],
+                    }
+                return {"content": "It is on."}
+
+            out = ffa.run_turn(
+                {"system_prompt": "x"},
+                [],
+                "sort it out for me",
+                chat=chat,
+                dispatch=lambda n, a, c: {"ok": True},
+                ctx={},
+            )
+            self.assertEqual((out["reply"], len(out["tools"])), ("It is on.", 1), bad)
+            always = ffa.run_turn(
+                {"system_prompt": "x"},
+                [],
+                "sort it out for me",
+                chat=lambda *a, bad=bad: {"content": bad},
+                dispatch=lambda n, a, c: {"ok": True},
+                ctx={},
+            )
+            self.assertEqual(always["reply"], ffa.NO_ANSWER)
+        for fine in (
+            "Use the <b> tag.",
+            "Yes.\nYes.",
+            "Roses are red,\nviolets are blue,\nsugar is sweet\nand so are you.",
+        ):
+            self.assertFalse(ffa.garbled(fine), fine)
+
+    def test_what_was_done_is_told_although_the_model_ends_in_garbage(self):
+        """Review: "ask me again" after a message had gone out would have sent it twice."""
+        for result, told in (
+            ({"ok": True, "summary": "The message is sent."}, "The message is sent."),
+            (
+                {"ok": False, "summary": "The page is unavailable.", "error": "fail: x"},
+                "That did not work: The page is unavailable.",
+            ),
+            ({"ok": True}, "Done."),
+        ):
+            seen = []
+
+            def chat(cfg, messages, tools, tool_choice, seen=seen):
+                seen.append([m["role"] for m in messages])
+                if len(seen) > 1:
+                    return {"content": "<tool_call>\n{"}
+                return {
+                    "content": None,
+                    "tool_calls": [
+                        {"id": "c", "type": "function", "function": {"name": "computer", "arguments": '{"task": "x"}'}}
+                    ],
+                }
+
+            out = ffa.run_turn(
+                {"system_prompt": "x"},
+                [],
+                "sort it out for me",
+                chat=chat,
+                dispatch=lambda n, a, c, r=result: dict(r),
+                ctx={},
+            )
+            self.assertEqual(out["reply"], told)
+            self.assertEqual(len(seen), 4)
+            self.assertNotIn(("user", "user"), list(zip(seen[-1], seen[-1][1:])))
+
     def test_a_corrected_claim_gives_the_reason_the_computer_gave(self):
         """Seen live: the form was sent, then something was unclear, and all he heard was "computer failed"."""
         tools = [
