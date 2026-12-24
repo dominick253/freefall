@@ -163,7 +163,8 @@ HARD = {
                lambda: all(re.search(rf">{n}<", ods_text("sales")) for n in ("total", "24", "35", "90"))),
     "size": (["make the text bigger on this desktop with the large text switch in the accessibility settings"],
              lambda: float(setting("org.gnome.desktop.interface", "text-scaling-factor") or 0) > 1.1),
-    "night": (["switch on the night light in the settings"], lambda: setting("org.gnome.settings-daemon.plugins.color", "night-light-enabled") == "true"),
+    "weekday": (["show the day of the week in the top bar clock, there is a switch for it in the settings"],
+                lambda: setting("org.gnome.desktop.interface", "clock-show-weekday") == "true"),
     "notes": (["read letter.txt and expenses.txt in my documents and write one file trip.txt there: first the meeting date, below it the most expensive item with its amount"],
               lambda: re.search(r"3 March.*\n[\s\S]*hotel.*212", text(DOCS / "trip.txt"), re.I) is not None),
 }

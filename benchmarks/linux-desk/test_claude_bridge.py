@@ -48,7 +48,7 @@ def test_served_as_an_event_stream():
     srv = cb.serve(0, ask=lambda system, blocks, schema, gone: '{"a": 1}')
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     conn = http.client.HTTPConnection("127.0.0.1", srv.server_address[1])
-    conn.request("POST", "/v1/chat/completions", json.dumps({**AGENT, "stream": True}))
+    conn.request("POST", "/v1/chat/completions", json.dumps({**AGENT, "stream": True}), {"Content-Type": "application/json"})
     resp = conn.getresponse()
     assert resp.getheader("Content-Type") == "text/event-stream"
     events = [line[6:] for line in resp.read().decode().splitlines() if line.startswith("data: ")]
@@ -67,3 +67,13 @@ def test_it_stops_before_the_accounts_limit_is_used_up():
         assert "usage limit" in str(exc)
     else:
         raise AssertionError("it asked anyway")
+
+
+def test_a_web_page_cannot_spend_the_quota():
+    """A page may send text/plain to any local port without asking; JSON needs a permission nobody gives here."""
+    asked = []
+    srv = cb.serve(0, ask=lambda *a: asked.append(a) or "x")
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    conn = http.client.HTTPConnection("127.0.0.1", srv.server_address[1])
+    conn.request("POST", "/v1/chat/completions", json.dumps(AGENT), {"Content-Type": "text/plain"})
+    assert conn.getresponse().status == 415 and not asked

@@ -153,6 +153,8 @@ def serve(port: int, ask) -> http.server.ThreadingHTTPServer:
             self.end_headers(); self.wfile.write(data)
 
         def do_POST(self):
+            if "json" not in (self.headers["Content-Type"] or ""):  # a web page cannot send that here without asking first
+                return self._send(415, "text/plain", b"JSON only")
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             try:
                 text, calls = split_calls(ask(*convert(body), self._gone))
