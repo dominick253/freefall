@@ -486,9 +486,11 @@ CHATS = re.compile(
 
 
 FILES = re.compile(
-    r"\.(txt|md|pdf|docx?|od[tsp]|rtf|xlsx?|pptx?|csv|png|jpe?g|gif|svg|webp|mp[34]|zip|py|html?|json|xml|log)\b|\bfolder\b",
-    re.I,
+    r"\.(txt|md|pdf|docx?|od[tsp]|rtf|xlsx?|pptx?|csv|png|jpe?g|gif|svg|webp|mp[34]|zip|py|html?|json|xml|log)\b", re.I
 )
+FILE_LISTS = re.compile(r"nautilus|\b(files|thunar|dolphin|nemo|caja|pcmanfm)\b|desktop-icons", re.I)
+FILE_DIALOG = re.compile(r"^(open|save|select|choose|export|insert)\b", re.I)
+EDITORS = re.compile(r"libreoffice|soffice|gedit|text ?editor|\b(writer|calc|impress|kate|code)\b", re.I)
 CHANGES = re.compile(
     r"\b(paste|cut|insert|undo|redo|delete|remove|replace|fill|bold|italic|underline|format|sort)\b", re.I
 )  # clicks that edit
@@ -497,17 +499,26 @@ HARMLESS = re.compile(
 )  # keys that change no text
 
 
-def sends(a: dict) -> bool:
-    """A click on what sends or pays, not one on "reply.txt", on a folder or on "Blog post" in a list. In doubt it sends."""
+def sends(a: dict, win: dict) -> bool:
+    """A click on what sends or pays, not one that opens "reply.txt" or picks a word in a text. In doubt it sends."""
     target = str(a.get("target"))
     if not SENDS.search(target):
         return False
     if re.search(r"\bbutton\b", target, re.I):
         return True
-    if FILES.search(target) or re.search(r"\bin the (file )?list\b", target, re.I):
+    where = f"{win.get('app_name')} {win.get('wm_class')}"
+    if (
+        FILE_LISTS.search(where)
+        or FILE_DIALOG.search(str(win.get("title")))
+        or a["action"] == "double_click"
+        and EDITORS.search(where)
+    ):
         return False
-    first = SENDS.match(re.sub(r"^\W*(the\s+)?", "", target, flags=re.I))
-    return bool(first or a["action"] == "click" or re.search(r"\bicon\b", target, re.I))
+    if re.search(r"\bfolder\b|\bin the (file )?list\b", target, re.I):
+        return False
+    bare = re.sub(r"^\W*(the\s+)?", "", target, flags=re.I)
+    first = SENDS.match(bare)
+    return bool(first and not re.match(r"[.\-_]\w", bare[first.end() :]) or not FILES.search(target))
 
 
 def is_dead(a: dict, steps: list[list[dict]]) -> bool:
@@ -852,7 +863,7 @@ class Agent:
         """The send this action is, None if it sends nothing. The same one again in a task is held back once, with the
         reason: the model often misses that the first went out, and nobody is asked here."""
         where = str(win.get("title") or "")
-        if a["action"] == "click" and sends(a):
+        if a["action"] == "click" and sends(a, win):
             send = {
                 "what": re.sub(r"\W+|\b(button|icon|the)\b", " ", str(a["target"]).lower()).split(),
                 "at": (a.get("x"), a.get("y")) if all(isinstance(a.get(k), (int, float)) for k in "xy") else None,
@@ -894,9 +905,9 @@ class Agent:
 
     def act(self, frame: Frame, a: dict) -> str:
         """One action. What is typed and sent is remembered, so that nothing goes out twice by mistake."""
-        if a["action"] in ("click", "double_click") and sends(a):
+        win = self._focused() or {} if a["action"] in ("click", "double_click", "type", "key") else {}
+        if a["action"] in ("click", "double_click") and sends(a, win):
             a = {**a, "action": "click", "count": 1}
-        win = self._focused() or {} if a["action"] in ("click", "type", "key") else {}
         send = self._once(a, win) if a["action"] in ("click", "type", "key") else None
         if (
             a["action"] in ("type", "draw", "drag")

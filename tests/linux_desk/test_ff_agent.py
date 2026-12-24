@@ -1035,7 +1035,16 @@ class SentOnceTests(unittest.TestCase):
 
     def run_it(self, *steps, frames=None, windows=None, task="send Kim a message"):
         colours = ["white", "black"] * 40
-        desk = FakeDesktop(frames=frames or [png(c) for c in colours], windows=windows)
+        web = [
+            {
+                "id": "1",
+                "title": "Shop - Mozilla Firefox",
+                "app_name": "Firefox",
+                "wm_class": "firefox_firefox",
+                "focus": True,
+            }
+        ]
+        desk = FakeDesktop(frames=frames or [png(c) for c in colours], windows=windows or web)
         chat = scripted(
             *({"screen": "s", "actions": a} for a in steps),
             {"screen": "s", "actions": [{"action": "done", "summary": "x"}]},
@@ -1089,6 +1098,36 @@ class SentOnceTests(unittest.TestCase):
                 for steps in ([[one], [one]], [[one, one]]):
                     desk, _ = self.run_it(*steps)
                     self.assertEqual([c[-1] for c in desk.calls if c[0] == "Click"], [1], (kind, name))
+
+    def presses(self, kind, name, win=None):
+        one = {"action": kind, "target": name, "x": 640, "y": 500}
+        desk, _ = self.run_it(
+            [one],
+            [one],
+            windows=win and [{"id": "1", "title": win[1], "app_name": win[0], "wm_class": win[0], "focus": True}],
+        )
+        return [c[-1] for c in desk.calls if c[0] == "Click"]
+
+    def test_a_send_label_that_is_not_the_first_word_or_names_a_file(self):
+        """Known gap of D80: "Review and submit" by double click and "Send report.pdf" could go out twice."""
+        web = ("firefox_firefox", "Shop - Mozilla Firefox")
+        for name in ("Blue Pay now", "Review and submit", "Checkout and pay", "Send report.pdf", "Pay invoice.pdf now"):
+            for kind in ("click", "double_click"):
+                self.assertEqual(self.presses(kind, name, web), [1], (kind, name))
+
+    def test_files_cells_and_words_are_no_buttons_where_there_are_none(self):
+        for win in (
+            ("org.gnome.Nautilus", "Documents"),
+            ("soffice", "Open"),
+            ("libreoffice-calc", "budget.ods - LibreOffice Calc"),
+            ("org.gnome.TextEditor", "letter.txt - Text Editor"),
+        ):
+            for name in ("Send report.pdf", "Blog post", "Buy list"):
+                self.assertEqual(self.presses("double_click", name, win), [2, 2], (win, name))
+        self.assertEqual(
+            self.presses("double_click", "reply.txt attachment", ("thunderbird", "Inbox - Thunderbird")), [2, 2]
+        )
+        self.assertEqual(self.presses("double_click", "Send button", ("org.gnome.TextEditor", "x")), [1])
 
     def test_a_new_message_goes_out_at_once(self):
         hello, bye = {"action": "type", "text": "hello"}, {"action": "type", "text": "bye"}
