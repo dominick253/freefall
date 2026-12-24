@@ -109,6 +109,28 @@ class LauncherTests(unittest.TestCase):
             self.assertIn("FirstRun", f.read_text())
             ElementTree.parse(f)
 
+    def test_a_broken_office_profile_does_not_stop_the_desktop(self):
+        """Review: the launcher runs under set -e, and a profile cut off by a crash ended it at every start."""
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "registrymodifications.xcu"
+            for broken in ("", "<oor:items", "<other/>"):
+                f.write_text(broken)
+                subprocess.run(
+                    ["bash", str(self.PATH), "office", str(f)],
+                    check=True,
+                    stderr=subprocess.DEVNULL,
+                    env={"PATH": os.environ["PATH"], "HOME": tmp, "XDG_RUNTIME_DIR": tmp},
+                )
+                self.assertEqual(f.read_text(), broken)
+            f.write_text('<oor:items xmlns:oor="x"/>')
+            f.chmod(0o600)
+            subprocess.run(
+                ["bash", str(self.PATH), "office", str(f)],
+                check=True,
+                env={"PATH": os.environ["PATH"], "HOME": tmp, "XDG_RUNTIME_DIR": tmp},
+            )
+            self.assertEqual(f.stat().st_mode & 0o777, 0o600)
+
     def test_libreoffice_starts_without_questions(self):
         """2026-12-23: the desktop had ended with a sheet open; the next task spent 3 of its 5 steps on "Document Recovery",
         "discard?", "Tip of the Day" and "keep this format?"."""

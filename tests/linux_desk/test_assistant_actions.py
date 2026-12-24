@@ -646,8 +646,27 @@ class HonestyTests(unittest.TestCase):
             "Night Light is turned on.",
             "I could not find the switch, but night light is turned on.",
             "The page was not there. I saved the file.",
+            "I could not find the switch but night light is turned on.",
+            "I couldn't find the Save button so I saved the file.",
+            "Don't worry I saved the file.",
+            "Without any trouble I saved the file.",
+            "I could not find the switch \u2013 night light is turned on.",
         ):
             self.assertIn("only got part", ffa.check_claims(reply, tools))
+
+    def test_a_corrected_claim_gives_the_reason_the_computer_gave(self):
+        """Seen live: the form was sent, then something was unclear, and all he heard was "computer failed"."""
+        tools = [
+            {
+                "name": "computer",
+                "ok": False,
+                "result": {"summary": "The form is sent. The page shows no date.", "error": "ask: x"},
+            }
+        ]
+        self.assertEqual(
+            ffa.check_claims("I submitted it.", tools),
+            "I only got part of that done. The form is sent. The page shows no date.",
+        )
 
     def test_honest_failure_reply_untouched(self):
         def chat(cfg, messages, tools, tool_choice):

@@ -82,6 +82,10 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual([m["id"] for m in out], [1, 2])
         self.assertEqual(out[0]["error"]["code"], -32602)
 
+    def test_no_params_may_be_written_as_null(self):
+        out = talk(FakeHost(), {"jsonrpc": "2.0", "id": 5, "method": "ping", "params": None})
+        self.assertEqual(out[0]["result"], {})
+
     def test_handshake_echoes_a_known_version_and_lists_tools(self):
         out = talk(
             FakeHost(),
@@ -219,6 +223,19 @@ class AssistantHostTests(unittest.TestCase):
             with mock.patch.object(host.app, "desk_current", lambda: False):
                 host.ready()
             self.assertEqual(len(started), 2)
+
+    def test_a_planner_may_press_submit_in_every_call(self):
+        """Review: the second freefall_act on "Submit" was refused for ever, also when the first had done nothing."""
+        from test_ff_agent import FakeDesktop, agent
+
+        desk, host = FakeDesktop(), ff_mcp.AssistantHost.__new__(ff_mcp.AssistantHost)
+        host._agent = agent(desk, None)
+        press = {"action": "click", "target": "Submit", "x": 300, "y": 300}
+        for _ in range(3):
+            host.act([press])
+        self.assertEqual(sum(c[0] == "Click" for c in desk.calls), 3)
+        with self.assertRaisesRegex(Exception, "already pressed"):
+            host.act([press, press])
 
     def test_agent_steps_are_in_the_journal(self):
         """an agent's task ran 3 minutes and nothing said what it was doing."""

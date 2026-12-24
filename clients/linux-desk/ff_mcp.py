@@ -228,6 +228,7 @@ class AssistantHost:
 
         acts = ff_agent.parse_actions(json.dumps({"actions": actions}))
         frame, done = self._agent.grab(), []
+        self._agent._sending, self._agent._sent = [], []  # the planner looks between its calls: pressed again is meant
         for a in acts:
             if a["action"] in ff_agent.TERMINAL_STATUS:
                 raise ValueError(f"{a['action']} is not something to do on the screen")
@@ -505,7 +506,7 @@ class Server:
             if "id" in msg and type(msg["id"]) not in (int, str):
                 self.send({"id": None, "error": {"code": -32600, "message": "invalid request id"}})
                 continue
-            params = msg.get("params", {})
+            params = msg.get("params") if msg.get("params") is not None else {}
             if not isinstance(params, dict):
                 if "id" in msg:
                     self.send({"id": msg["id"], "error": {"code": -32602, "message": "expected named parameters"}})

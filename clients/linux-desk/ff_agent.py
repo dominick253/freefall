@@ -485,9 +485,22 @@ CHATS = re.compile(
 )
 
 
+FILES = re.compile(r"\.\w{2,5}\b|\b(files?|folders?|documents?|lists?|rows?|photos?|pictures?|icon in)\b", re.I)
+CHANGES = re.compile(
+    r"\b(paste|cut|insert|undo|redo|delete|remove|replace|fill|bold|italic|underline|format|sort)\b", re.I
+)  # clicks that edit
 HARMLESS = re.compile(
-    r"^\s*(ctrl\+(shift\+)?s|enter|return|esc|escape|(shift\+)?tab|ctrl\+[aclfn]|alt\+\w+|f\d+)\s*$", re.I
+    r"^\s*(ctrl\+(shift\+)?s|esc|escape|ctrl\+[aclfn]|alt\+\w+|f\d+)\s*$", re.I
 )  # keys that change no text
+
+
+def sends(a: dict) -> bool:
+    """A click on a button that sends, not one on "reply.txt" or on the folder "Blog post"."""
+    target = str(a.get("target"))
+    if not SENDS.search(target):
+        return False
+    button = re.search(r"\bbutton\b", target, re.I)
+    return bool(button or SENDS.fullmatch(target.strip()) or a["action"] == "click" and not FILES.search(target))
 
 
 def is_dead(a: dict, steps: list[list[dict]]) -> bool:
@@ -832,7 +845,7 @@ class Agent:
         """The send this action is, None if it sends nothing. The same one again in a task is held back once, with the
         reason: the model often misses that the first went out, and nobody is asked here."""
         where = str(win.get("title") or "")
-        if a["action"] == "click" and SENDS.search(str(a.get("target"))):
+        if a["action"] == "click" and sends(a):
             send = {
                 "what": re.sub(r"\W+|\b(button|icon|the)\b", " ", str(a["target"]).lower()).split(),
                 "at": (a.get("x"), a.get("y")) if all(isinstance(a.get(k), (int, float)) for k in "xy") else None,
@@ -874,10 +887,16 @@ class Agent:
 
     def act(self, frame: Frame, a: dict) -> str:
         """One action. What is typed and sent is remembered, so that nothing goes out twice by mistake."""
-        if a["action"] in ("click", "double_click") and SENDS.search(str(a.get("target"))):
+        if a["action"] in ("click", "double_click") and sends(a):
             a = {**a, "action": "click", "count": 1}
         send = self._once(a, self._focused() or {}) if a["action"] in ("click", "type", "key") else None
-        if a["action"] in ("type", "draw", "drag") or a["action"] == "key" and not HARMLESS.search(str(a.get("keys"))):
+        if (
+            a["action"] in ("type", "draw", "drag")
+            or a["action"] == "key"
+            and not HARMLESS.search(str(a.get("keys")))
+            or a["action"] == "click"
+            and CHANGES.search(str(a.get("target")))
+        ):
             self.edited = time.time()
         if may_save(a):
             self.saving = time.time()
@@ -1211,6 +1230,8 @@ class Agent:
             "What was done earlier and is not on screen any more counts as done. Compare the list of files on disk with the task: a "
             "file that was to be saved, renamed or moved must be there with the right name AND in the folder the task names; "
             "the same name in another folder is the wrong file. "
+            "A value in the format the form demands (a phone number with dashes) is the value that was asked for, and a page that says "
+            "thanks after a form was sent means that it went through. "
             'Reply only JSON {"complete": true|false, "missing": "what is not done yet"}.'
         )
         try:

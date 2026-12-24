@@ -13,8 +13,10 @@ SCREEN=wayland-7${TAG#-}
 SIZE=${FREEFALL_DESK_SIZE:-1280x720}
 APP=${FREEFALL_APP:-/opt/freefall/app}
 office_quiet() {  # FILE: LibreOffice's settings, so that it starts with the sheet and not with questions
-  python3 -I - "$1" <<'OFFICE'
+  # whatever is wrong with that file, the desktop starts (this script runs under set -e)
+  python3 -I - "$1" <<'OFFICE' || echo "LibreOffice settings left as they are: $1" >&2
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -54,6 +56,7 @@ for section, names in settings.items():
 with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
     target = Path(tmp) / path.name
     target.write_bytes(doc.toxml(encoding="utf-8"))
+    shutil.copymode(path, target)
     os.replace(target, path)
 OFFICE
 }
