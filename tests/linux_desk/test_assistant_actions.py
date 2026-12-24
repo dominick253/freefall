@@ -710,6 +710,41 @@ class HonestyTests(unittest.TestCase):
         ):
             self.assertFalse(ffa.garbled(fine), fine)
 
+    def test_what_was_done_is_told_although_the_model_ends_in_garbage(self):
+        """Review: "ask me again" after a message had gone out would have sent it twice."""
+        for result, told in (
+            ({"ok": True, "summary": "The message is sent."}, "The message is sent."),
+            (
+                {"ok": False, "summary": "The page is unavailable.", "error": "fail: x"},
+                "That did not work: The page is unavailable.",
+            ),
+            ({"ok": True}, "Done."),
+        ):
+            seen = []
+
+            def chat(cfg, messages, tools, tool_choice, seen=seen):
+                seen.append([m["role"] for m in messages])
+                if len(seen) > 1:
+                    return {"content": "<tool_call>\n{"}
+                return {
+                    "content": None,
+                    "tool_calls": [
+                        {"id": "c", "type": "function", "function": {"name": "computer", "arguments": '{"task": "x"}'}}
+                    ],
+                }
+
+            out = ffa.run_turn(
+                {"system_prompt": "x"},
+                [],
+                "sort it out for me",
+                chat=chat,
+                dispatch=lambda n, a, c, r=result: dict(r),
+                ctx={},
+            )
+            self.assertEqual(out["reply"], told)
+            self.assertEqual(len(seen), 4)
+            self.assertNotIn(("user", "user"), list(zip(seen[-1], seen[-1][1:])))
+
     def test_a_corrected_claim_gives_the_reason_the_computer_gave(self):
         """Seen live: the form was sent, then something was unclear, and all he heard was "computer failed"."""
         tools = [

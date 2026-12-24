@@ -1685,7 +1685,7 @@ def direct_reply(quick: dict, result: dict) -> str:
         if quick["name"] == "focus_app":
             return f"{result.get('app') or quick['args']['name']} is in front."
         return f"Pressed {quick['args']['keys']} in {result.get('app') or 'the window you were using'}."
-    return f"That did not work: {failed}."
+    return f"That did not work: {failed.rstrip('.')}."
 
 
 SAME_FAILING, SAME_WORKING = 3, 30  # identical calls in one request before it has to end with an answer
@@ -1739,7 +1739,13 @@ def answer_one(cfg: dict, history: list, text: str, chat, dispatch, ctx: dict, o
             if not calls:
                 broken += 1
                 if broken > 2 or over:
-                    return {"reply": NO_ANSWER, "tools": tools_run}
+                    last = (
+                        tools_run[-1] if tools_run else None
+                    )  # what was done is told: asked again it would be done twice
+                    if last and last["name"] == "computer" and last["result"].get("summary"):
+                        return {"reply": direct_reply({"name": "computer"}, last["result"]), "tools": tools_run}
+                    return {"reply": honest_reply("", tools_run) if last else NO_ANSWER, "tools": tools_run}
+                messages.append({"role": "assistant", "content": "(a broken tool call)"})
                 messages.append(
                     {
                         "role": "user",
