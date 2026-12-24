@@ -1691,6 +1691,16 @@ def direct_reply(quick: dict, result: dict) -> str:
 SAME_FAILING, SAME_WORKING = 3, 30  # identical calls in one request before it has to end with an answer
 
 
+NO_ANSWER = "I got no usable answer from the model. Please ask me again."
+_CALL_TEXT = re.compile(r"^\s*</?(tool_calls?|function_calls?|invoke\w*|parameter)\b", re.I | re.M)
+
+
+def garbled(words: str) -> bool:
+    """The text of a tool call that came out broken, or one line over and over: nothing to read to anyone."""
+    lines = [line.strip() for line in words.splitlines() if line.strip()]
+    return bool(_CALL_TEXT.search(words)) or len(lines) >= 8 and len(set(lines)) == 1
+
+
 def answer_one(cfg: dict, history: list, text: str, chat, dispatch, ctx: dict, on_tool, inbox, stopped, say) -> dict:
     """Model <-> tools until the model answers in words."""
     tools_run: list = []
@@ -1713,7 +1723,7 @@ def answer_one(cfg: dict, history: list, text: str, chat, dispatch, ctx: dict, o
     messages = [{"role": "system", "content": system_prompt(cfg)}]
     messages.extend(history[-int(cfg.get("history_max_turns", 12)) * 2 :])
     messages.append({"role": "user", "content": text})
-    nudged = False
+    nudged, broken = False, 0
     same: collections.Counter = collections.Counter()
     while not stopped():
         messages += [{"role": "user", "content": words} for words in inbox.take()]
@@ -1724,6 +1734,20 @@ def answer_one(cfg: dict, history: list, text: str, chat, dispatch, ctx: dict, o
             continue  # the user spoke or pressed stop: decide again with that in mind
         words = (message.get("content") or "").strip()
         calls = [] if over else message.get("tool_calls") or []
+        if garbled(words):
+            words = message["content"] = ""
+            if not calls:
+                broken += 1
+                if broken > 2 or over:
+                    return {"reply": NO_ANSWER, "tools": tools_run}
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": "Your last reply was a broken tool call and did not run. Call the tool "
+                        "properly, or answer in plain words.",
+                    }
+                )
+                continue
         if not calls:
             reply = check_claims(honest_reply(words, tools_run), tools_run, text)
             if reply == NOTHING_DONE and not nudged and not over:
