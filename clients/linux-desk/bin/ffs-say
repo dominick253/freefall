@@ -75,8 +75,16 @@ def read_measurements(path):
     }
 
 
+def stopped(*_args):
+    """SIGTERM: out through the finally blocks, which stop the player and remove the files; a second one must not cut that short."""
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    sys.exit(143)
+
+
 def play(path, duration_ms):
     timeout = max(5.0, duration_ms / 1000.0 + 5.0)
+    cut = []  # a stop while the player is being started waits until we can stop the player too
+    stop = signal.signal(signal.SIGTERM, lambda *_a: cut.append(True))
     process = subprocess.Popen(
         ["pw-play", str(path)],
         stdout=subprocess.DEVNULL,
@@ -85,6 +93,9 @@ def play(path, duration_ms):
     )
     timed_out = False
     try:
+        signal.signal(signal.SIGTERM, stop)
+        if cut:
+            stopped()
         stdout, stderr = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         timed_out = True
@@ -216,7 +227,7 @@ def main():
 
 
 if __name__ == "__main__":
-    signal.signal(signal.SIGTERM, lambda *_a: sys.exit(143))  # through the finally blocks: stop the player, remove the files
+    signal.signal(signal.SIGTERM, stopped)
     try:
         raise SystemExit(main())
     except subprocess.TimeoutExpired:

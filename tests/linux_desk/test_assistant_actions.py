@@ -631,6 +631,43 @@ class HonestyTests(unittest.TestCase):
         self.assertIn("did not work", result["reply"])
         self.assertIn("spotify", result["reply"].lower())
 
+    def test_saying_that_it_could_not_be_done_is_not_a_claim(self):
+        """Seen live: "Night Light can't be turned on here: the page says it is unavailable" became
+        "I only got part of that done: computer failed. Ask me again", and the reason was lost."""
+        tools = [{"name": "computer", "ok": False, "result": {"error": "unavailable"}}]
+        for reply in (
+            "Night Light can't be turned on here. The page says it is unavailable.",
+            "The file could not be saved because the disk is full.",
+            "Nothing was deleted.",
+            "It has not been turned off yet.",
+        ):
+            self.assertEqual(ffa.check_claims(reply, tools), reply)
+        for reply in (
+            "Night Light is turned on.",
+            "I could not find the switch, but night light is turned on.",
+            "The page was not there. I saved the file.",
+            "I could not find the switch but night light is turned on.",
+            "I couldn't find the Save button so I saved the file.",
+            "Don't worry I saved the file.",
+            "Without any trouble I saved the file.",
+            "I could not find the switch \u2013 night light is turned on.",
+        ):
+            self.assertIn("only got part", ffa.check_claims(reply, tools))
+
+    def test_a_corrected_claim_gives_the_reason_the_computer_gave(self):
+        """Seen live: the form was sent, then something was unclear, and all he heard was "computer failed"."""
+        tools = [
+            {
+                "name": "computer",
+                "ok": False,
+                "result": {"summary": "The form is sent. The page shows no date.", "error": "ask: x"},
+            }
+        ]
+        self.assertEqual(
+            ffa.check_claims("I submitted it.", tools),
+            "I only got part of that done. The form is sent. The page shows no date.",
+        )
+
     def test_honest_failure_reply_untouched(self):
         def chat(cfg, messages, tools, tool_choice):
             if not any(m.get("role") == "tool" for m in messages):

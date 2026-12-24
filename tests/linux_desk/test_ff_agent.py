@@ -1061,6 +1061,15 @@ class SentOnceTests(unittest.TestCase):
         desk, _ = self.run_it([{**self.SEND, "action": "double_click"}])
         self.assertEqual([c[-1] for c in desk.calls if c[0] == "Click"], [1])
 
+    def test_a_file_with_a_send_word_in_its_name_still_opens(self):
+        """Review: "reply.txt" and "Blog post.odt" got a single click for ever, and that one was held back too."""
+        for name in ("reply.txt", "Blog post.odt", "buy list folder", "post icon in the file list"):
+            one = {"action": "double_click", "target": name, "x": 640, "y": 500}
+            desk, _ = self.run_it([one], [one])
+            self.assertEqual([c[-1] for c in desk.calls if c[0] == "Click"], [2, 2], name)
+            desk, _ = self.run_it([{**one, "action": "click"}], [{**one, "action": "click"}])
+            self.assertEqual(self.clicks(desk), 2, name)
+
     def test_a_new_message_goes_out_at_once(self):
         hello, bye = {"action": "type", "text": "hello"}, {"action": "type", "text": "bye"}
         desk, _ = self.run_it([hello, self.SEND], [bye, self.SEND])
@@ -1474,7 +1483,7 @@ class NothingUnsavedTests(unittest.TestCase):
             call = desk.call
 
             def save(method, *args):
-                if method == "Keys":
+                if method == "Keys" and not Path(home, "list.txt").exists():
                     time.sleep(0.02)
                     Path(home, "list.txt").write_text(str(len(desk.calls)))
                 return call(method, *args)
@@ -1497,6 +1506,29 @@ class NothingUnsavedTests(unittest.TestCase):
     def test_typing_after_the_save_is_not_covered(self):
         for told in self.check(self.SAVE, {"action": "wait", "ms": 1}, self.TYPE):
             self.assertNotIn("Nothing was typed after", told)
+
+    def test_the_final_check_accepts_the_format_a_form_demands(self):
+        """2026-12-23: 555-0142 for 5550142 was "not as requested"; the agent went back to a form that was already sent."""
+        with mock.patch.dict(os.environ, {"HOME": tempfile.gettempdir()}):
+            chat = scripted(
+                {"screen": "s", "actions": [{"action": "done", "summary": "ok"}]}, {"complete": True, "missing": ""}
+            )
+            agent(FakeDesktop(), chat, verify=True).run("book it")
+        self.assertIn("format the form demands", chat.seen[1][0]["content"][0]["text"])
+
+    def test_other_changes_after_the_save_are_not_covered(self):
+        """Review: a new line, a tab, a paste from the menu or the fill tool change the document too."""
+        for change in (
+            {"action": "key", "keys": "enter"},
+            {"action": "key", "keys": "Tab"},
+            {"action": "click", "target": "Paste in the context menu", "x": 300, "y": 300},
+        ):
+            for told in self.check(self.TYPE, self.SAVE, {"action": "wait", "ms": 20}, change):
+                self.assertNotIn("Nothing was typed after", told, change)
+        for told in self.check(
+            self.TYPE, self.SAVE, {"action": "click", "target": "Close the dialog", "x": 300, "y": 300}
+        ):
+            self.assertIn("Nothing was typed after", told)
 
     def test_a_file_that_appears_without_a_save_proves_nothing(self):
         """A download, or another program: only a save of ours says that the typing is in there."""

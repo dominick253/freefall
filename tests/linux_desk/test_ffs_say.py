@@ -84,6 +84,14 @@ class VoiceTests(unittest.TestCase):
 
     def test_cut_off_means_silence_and_no_leftovers(self):
         """SIGTERM while it plays: the player ends with it and the sound file is gone."""
+        self.cut_off("")
+
+    def test_cut_off_in_the_first_moment_means_silence_too(self):
+        """The player asks for the stop itself, as early as it can: 5 of 40 runs left it playing."""
+        for _ in range(12):
+            self.cut_off("kill -TERM $PPID; ")
+
+    def cut_off(self, first):
         with tempfile.TemporaryDirectory() as tmp:
             bin_dir = Path(tmp) / "bin"
             bin_dir.mkdir()
@@ -91,7 +99,7 @@ class VoiceTests(unittest.TestCase):
                 "espeak-ng": 'while [ "$1" != -w ]; do shift; done; cp "$SAY_WAV" "$2"',
                 "ffmpeg": 'for a; do :; done; cp "$SAY_WAV" "$a"',
                 "wpctl": "echo id 1, type x",
-                "pw-play": f"echo $$ > {tmp}/player; exec sleep 30",
+                "pw-play": f"echo $$ > {tmp}/player; {first}exec sleep 30",
             }.items():
                 (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
                 (bin_dir / name).chmod(0o755)
@@ -124,7 +132,10 @@ class VoiceTests(unittest.TestCase):
             pid = int(player.read_text())
             proc.terminate()
             self.assertNotEqual(proc.wait(timeout=5), 0)
-            self.assertFalse(Path(f"/proc/{pid}").exists())
+            left = Path(f"/proc/{pid}").exists()
+            if left:
+                os.kill(pid, 9)
+            self.assertFalse(left)
             self.assertEqual(list((Path(tmp) / "t").iterdir()), [])
 
 

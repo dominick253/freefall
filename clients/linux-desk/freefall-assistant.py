@@ -1464,6 +1464,22 @@ _SAYS_DONE = re.compile(
 )
 
 
+# "it can't be turned on", "nothing was deleted": no claim. Only with helping words in between: "I could not find the
+# switch but it is turned on" is one.
+_DENIED = re.compile(
+    r"(n['\u2019]t|\b(not|never|cannot|nothing|none))(\s+(be|been|being|was|were|is|are|get|got|have|has|had|yet|actually))*\s*$",
+    re.I,
+)
+_NOTHING = re.compile(r"^(nothing|none|not)\b", re.I)
+
+
+def _claimed(pattern: str, reply: str) -> bool:
+    return any(
+        not (_NOTHING.search(m[0]) or _DENIED.search(reply[: m.start()]))
+        for m in re.finditer(rf"(?:\b|^)(?:{pattern})\b", reply, re.I)
+    )
+
+
 def check_claims(reply: str, tools_run: list, asked: str = "") -> str:
     """Never let the reply claim an action no successful tool performed. asked: what the user said; a request answered
     with "it is set" although no tool ran at all is a false claim, however it is worded."""
@@ -1478,13 +1494,19 @@ def check_claims(reply: str, tools_run: list, asked: str = "") -> str:
         return NOTHING_DONE
     ok_tools = {r["name"] for r in tools_run if r.get("ok")}
     for pattern, able in _CLAIMS.items():
-        if (
-            re.search(rf"(?:\b|^)(?:{pattern})\b", reply or "", re.I)
-            and "?" not in (reply or "")
-            and not (ok_tools & able)
-        ):
+        if _claimed(pattern, reply or "") and "?" not in (reply or "") and not (ok_tools & able):
             if not tools_run:
                 return NOTHING_DONE
+            told = next(
+                (
+                    str(r["result"].get("summary") or "")
+                    for r in reversed(tools_run)
+                    if r["name"] == "computer" and not r.get("ok")
+                ),
+                "",
+            )
+            if told:
+                return f"I only got part of that done. {told[:400]}"
             did = ", ".join(f"{r['name']} {'worked' if r.get('ok') else 'failed'}" for r in tools_run) or "nothing"
             return f"I only got part of that done: {did}. Ask me again and I will do the rest on screen."
     return reply
