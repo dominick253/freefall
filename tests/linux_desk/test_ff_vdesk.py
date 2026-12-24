@@ -96,11 +96,16 @@ class LauncherTests(unittest.TestCase):
     def test_compact_office_settings_keep_unrelated_properties(self):
         with tempfile.TemporaryDirectory() as tmp:
             f = Path(tmp) / "registrymodifications.xcu"
-            f.write_text('<oor:items xmlns:oor="x"><item oor:path="/org.openoffice.Office.Common/Misc">'
-                         '<prop oor:name="FirstRun"><value>false</value></prop>'
-                         '<prop oor:name="ShowTipOfTheDay"><value>true</value></prop></item></oor:items>')
-            subprocess.run(["bash", str(self.PATH), "office", str(f)], check=True,
-                           env={"PATH": os.environ["PATH"], "HOME": tmp, "XDG_RUNTIME_DIR": tmp})
+            f.write_text(
+                '<oor:items xmlns:oor="x"><item oor:path="/org.openoffice.Office.Common/Misc">'
+                '<prop oor:name="FirstRun"><value>false</value></prop>'
+                '<prop oor:name="ShowTipOfTheDay"><value>true</value></prop></item></oor:items>'
+            )
+            subprocess.run(
+                ["bash", str(self.PATH), "office", str(f)],
+                check=True,
+                env={"PATH": os.environ["PATH"], "HOME": tmp, "XDG_RUNTIME_DIR": tmp},
+            )
             self.assertIn("FirstRun", f.read_text())
             ElementTree.parse(f)
 
