@@ -564,6 +564,18 @@ class ShortWayTests(unittest.TestCase):
         asked = json.dumps(chat.seen[1])
         self.assertIn("in the folder the task names", asked)
 
+    def test_settings_unlock_is_not_required_for_enabled_switches(self):
+        win = dict(self.FOX, wm_class="gnome-control-center", app_name="Settings")
+        self.assertIn("Unlock", self.text(FakeDesktop(windows=[win])))
+        self.assertNotIn("Unlock", self.text(FakeDesktop(windows=[dict(self.FOX, title="Settings")])))
+
+    def test_calc_save_as_chooses_format_before_typing_the_path(self):
+        sheet = dict(self.TXT, wm_class="libreoffice-calc", title="data.csv - LibreOffice Calc")
+        text = self.text(FakeDesktop(windows=[sheet]))
+        self.assertIn("file type", text)
+        self.assertNotIn("No click into", text)
+        self.assertNotIn("file type", self.text(FakeDesktop(windows=[dict(self.TXT)])))
+
     def test_a_dialog_in_front_brings_the_one_step_way_to_save(self):
         with mock.patch.dict(os.environ, {"HOME": "/srv/zed"}):
             self.assertIn('"/srv/zed/Documents/', self.text(FakeDesktop(windows=[dict(self.TXT)])))

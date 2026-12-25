@@ -87,6 +87,14 @@ class LauncherTests(unittest.TestCase):
     PATH = Path(__file__).resolve().parents[2] / "clients/linux-desk/share/desktop/freefall-desktop"
     SRC = PATH.read_text()
 
+    def test_monitor_cadence_and_explicit_override(self):
+        line = next(line for line in self.SRC.splitlines() if line.startswith("SIZE="))
+        for custom, expected in [("", "1280x720@120"), ("1600x900@50", "1600x900@50")]:
+            result = subprocess.check_output(
+                ["bash", "-c", line + '; echo "$SIZE"'], env={"FREEFALL_DESK_SIZE": custom}, text=True
+            )
+            self.assertEqual(expected, result.strip())
+
     def test_no_crash_reporter_greets_after_a_restart(self):
         self.assertIn("MOZ_CRASHREPORTER_DISABLE=1", self.SRC)
         # what the apps get is the env file, not the desktop's own environment: it was missing there

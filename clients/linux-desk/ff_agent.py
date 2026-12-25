@@ -1114,8 +1114,21 @@ class Agent:
         """No normal window has the keyboard although one is open: a dialog has it. Said right when it matters, the
         short way to save gets used; the same words in the system prompt alone were ignored (a benchmark run)."""
         wins = [w for w in self._wins() if not w.get("minimized")]
-        if not wins or any(w.get("focus") for w in wins):
+        active = next((w for w in wins if w.get("focus")), None)
+        if active and str(active.get("wm_class")).lower() in ("gnome-control-center", "org.gnome.settings"):
+            return (
+                "Settings: use the search button to find a panel. Try the requested switch directly first. "
+                "Unlock only applies to disabled system controls. Leave it alone for personal preferences. "
+                "Stay in Settings, never run commands.\n"
+            )
+        if not wins or active:
             return ""
+        if any("libreoffice-calc" in str(w.get("wm_class")).lower() for w in wins):
+            return (
+                "If this is Calc's Save As dialog, choose the requested file type BEFORE entering the path "
+                "(ODF Spreadsheet for .ods). Renaming a CSV does not convert it. Then focus Name, "
+                "press ctrl+a and type the full path followed by Enter.\n"
+            )
         return (
             "A dialog has the keyboard now. If it asks for a file name, finish it in THIS step: key ctrl+a, then type the full "
             f'path ending in \\n, like "{home}/Documents/name.txt\\n". No click into the Name field, on folders or on Save.\n'
