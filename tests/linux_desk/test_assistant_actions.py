@@ -641,6 +641,8 @@ class HonestyTests(unittest.TestCase):
             "Nothing was deleted.",
             "It has not been turned off yet.",
             "No file was saved.",
+            "I was unable to get it turned on.",
+            "I have not saved or deleted anything.",
             "Night Light isn't currently turned on.",
             "None of the files were deleted.",
             "It was not successfully saved.",
@@ -653,6 +655,8 @@ class HonestyTests(unittest.TestCase):
             "I could not find the switch but night light is turned on.",
             "I couldn't find the Save button so I saved the file.",
             "Don't worry I saved the file.",
+            "Night Light is no longer disabled.",
+            "Dark mode is no longer turned off.",
             "Without any trouble I saved the file.",
             "I could not find the switch \u2013 night light is turned on.",
         ):
@@ -709,6 +713,38 @@ class HonestyTests(unittest.TestCase):
             "Roses are red,\nviolets are blue,\nsugar is sweet\nand so are you.",
         ):
             self.assertFalse(ffa.garbled(fine), fine)
+
+    def test_other_shapes_of_garbage(self):
+        """Known gap of D80: one line of the same words, a broken call behind a word, or the bare JSON of a call."""
+        for bad in (
+            "placeholder " * 30,
+            "the screen the screen " * 12,
+            'Sure. <tool_call>{"name": "computer"',
+            '{"name": "computer", "arguments": {"task": "x"}}',
+            '[{"name": "open_app", "arguments": {',
+        ):
+            self.assertTrue(ffa.garbled(bad), bad)
+        for fine in (
+            "Ha ha ha ha!",
+            "It is 1 1 2 3 5 8.",
+            'The file holds {"name": "Kim"}.',
+            "No, no, no. I left it alone.",
+        ):
+            self.assertFalse(ffa.garbled(fine), fine)
+        lines = "\n".join(["ha"] * 20)
+        self.assertTrue(ffa.garbled(lines))
+        for asked in ("say ha twenty times", "repeat ha for a while"):
+            self.assertFalse(ffa.garbled(lines, asked), asked)
+
+    def test_what_worked_is_told_beside_what_failed(self):
+        """Known gap of D80: the message had gone out, a later key failed, and only "that did not work" was told."""
+        sent = {"name": "computer", "ok": True, "result": {"ok": True, "summary": "The message is sent."}}
+        key = {"name": "press_keys", "ok": False, "result": {"ok": False, "error": "no window"}}
+        self.assertEqual(
+            ffa.honest_reply("", [sent, key]), "The message is sent. After that something did not work: no window."
+        )
+        self.assertEqual(ffa.honest_reply("", [key, sent]), "The message is sent.")
+        self.assertEqual(ffa.honest_reply("", [key]), "That did not work: no window.")
 
     def test_what_was_done_is_told_although_the_model_ends_in_garbage(self):
         """Review: "ask me again" after a message had gone out would have sent it twice."""

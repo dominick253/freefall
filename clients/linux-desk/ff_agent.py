@@ -486,9 +486,13 @@ CHATS = re.compile(
 
 
 FILES = re.compile(
-    r"\.(txt|md|pdf|docx?|od[tsp]|rtf|xlsx?|pptx?|csv|png|jpe?g|gif|svg|webp|mp[34]|zip|py|html?|json|xml|log)\b|\bfolder\b",
-    re.I,
+    r"\.(txt|md|pdf|docx?|od[tsp]|rtf|xlsx?|pptx?|csv|png|jpe?g|gif|svg|webp|mp[34]|zip|py|html?|json|xml|log)\b", re.I
 )
+FILE_LISTS = re.compile(r"nautilus|\b(files|thunar|dolphin|nemo|caja|pcmanfm)\b|desktop-icons", re.I)
+FILE_DIALOG = re.compile(
+    r"^(open|save|select|choose|export|insert)(?:$| as\b| (?:an? |the )?(?:files?|folders?|documents?|images?)\b)", re.I
+)
+EDITORS = re.compile(r"libreoffice|soffice|gedit|text ?editor|\b(writer|calc|impress|kate|code)\b", re.I)
 CHANGES = re.compile(
     r"\b(paste|cut|insert|undo|redo|delete|remove|replace|fill|bold|italic|underline|format|sort)\b", re.I
 )  # clicks that edit
@@ -497,17 +501,28 @@ HARMLESS = re.compile(
 )  # keys that change no text
 
 
-def sends(a: dict) -> bool:
-    """A click on what sends or pays, not one on "reply.txt", on a folder or on "Blog post" in a list. In doubt it sends."""
+def sends(a: dict, win: dict) -> bool:
+    """A click on what sends or pays, not one that opens "reply.txt" or picks a word in a text. In doubt it sends."""
     target = str(a.get("target"))
     if not SENDS.search(target):
         return False
     if re.search(r"\bbutton\b", target, re.I):
         return True
-    if FILES.search(target) or re.search(r"\bin the (file )?list\b", target, re.I):
+    where = f"{win.get('app_name')} {win.get('wm_class')}"
+    if (
+        FILE_LISTS.search(where)
+        or FILE_DIALOG.search(str(win.get("title")))
+        or a["action"] == "double_click"
+        and EDITORS.search(where)
+    ):
         return False
-    first = SENDS.match(re.sub(r"^\W*(the\s+)?", "", target, flags=re.I))
-    return bool(first or a["action"] == "click" or re.search(r"\bicon\b", target, re.I))
+    if re.search(r"\bfolder\b|\bin the (file )?list\b", target, re.I):
+        return False
+    # A verb followed by a filename can have a prefix ("Blue Send report.pdf").
+    # A filename ending in the verb ("Blog post.odt") is still an attachment.
+    return not FILES.search(target) or any(
+        not re.match(r"[.\-_]\w", target[m.end() :]) and FILES.search(target, m.end()) for m in SENDS.finditer(target)
+    )
 
 
 def is_dead(a: dict, steps: list[list[dict]]) -> bool:
@@ -852,7 +867,7 @@ class Agent:
         """The send this action is, None if it sends nothing. The same one again in a task is held back once, with the
         reason: the model often misses that the first went out, and nobody is asked here."""
         where = str(win.get("title") or "")
-        if a["action"] == "click" and sends(a):
+        if a["action"] == "click" and sends(a, win):
             send = {
                 "what": re.sub(r"\W+|\b(button|icon|the)\b", " ", str(a["target"]).lower()).split(),
                 "at": (a.get("x"), a.get("y")) if all(isinstance(a.get(k), (int, float)) for k in "xy") else None,
@@ -884,6 +899,13 @@ class Agent:
                 if index < len(self._sending):
                     raise AgentError("held back: already pressed in this step. Check the screen before retrying")
                 if not old["held"]:
+                    # A slow server can still be processing the first click. Give the
+                    # next screenshot time to show its reply before deciding again.
+                    for _ in range(50):
+                        left = old["pressed"] + 5.0 - self.clock()
+                        if left <= 0 or self.should_stop() or self.inbox.pending():
+                            break
+                        self.sleep(min(left, 0.1))
                     old["held"] = True
                     raise AgentError(
                         "held back: this already went out once in this task, and the screen changed after it. Look whether it "
@@ -894,9 +916,9 @@ class Agent:
 
     def act(self, frame: Frame, a: dict) -> str:
         """One action. What is typed and sent is remembered, so that nothing goes out twice by mistake."""
-        if a["action"] in ("click", "double_click") and sends(a):
+        win = self._focused() or {} if a["action"] in ("click", "double_click", "type", "key") else {}
+        if a["action"] in ("click", "double_click") and sends(a, win):
             a = {**a, "action": "click", "count": 1}
-        win = self._focused() or {} if a["action"] in ("click", "type", "key") else {}
         send = self._once(a, win) if a["action"] in ("click", "type", "key") else None
         if (
             a["action"] in ("type", "draw", "drag")
@@ -910,6 +932,7 @@ class Agent:
             self.saving = time.time()
         result = self._act(frame, a)
         if send:
+            send["pressed"] = self.clock()
             self._sending.append(send)
             self._typed = ""
         elif a["action"] == "type":
@@ -1099,8 +1122,21 @@ class Agent:
         """No normal window has the keyboard although one is open: a dialog has it. Said right when it matters, the
         short way to save gets used; the same words in the system prompt alone were ignored (a benchmark run)."""
         wins = [w for w in self._wins() if not w.get("minimized")]
-        if not wins or any(w.get("focus") for w in wins):
+        active = next((w for w in wins if w.get("focus")), None)
+        if active and str(active.get("wm_class")).lower() in ("gnome-control-center", "org.gnome.settings"):
+            return (
+                "Settings: use the search button to find a panel. Try the requested switch directly first. "
+                "Unlock only applies to disabled system controls. Leave it alone for personal preferences. "
+                "Stay in Settings, never run commands.\n"
+            )
+        if not wins or active:
             return ""
+        if any("libreoffice-calc" in str(w.get("wm_class")).lower() for w in wins):
+            return (
+                "If this is Calc's Save As dialog, choose the requested file type BEFORE entering the path "
+                "(ODF Spreadsheet for .ods). Renaming a CSV does not convert it. Then focus Name, "
+                "press ctrl+a and type the full path followed by Enter.\n"
+            )
         return (
             "A dialog has the keyboard now. If it asks for a file name, finish it in THIS step: key ctrl+a, then type the full "
             f'path ending in \\n, like "{home}/Documents/name.txt\\n". No click into the Name field, on folders or on Save.\n'

@@ -10,7 +10,9 @@ NO=${FREEFALL_DESK_NO:-0}
 if [ "$NO" = 0 ]; then TAG=; else TAG=-$NO; fi
 DESK=$REAL_RUNTIME/freefall-desk$TAG
 SCREEN=wayland-7${TAG#-}
-SIZE=${FREEFALL_DESK_SIZE:-1280x720}
+# Mutter delivered about one screencast frame per two virtual refreshes in the
+# sandbox. At 120 Hz the live picture can keep up with a 60 Hz window.
+SIZE=${FREEFALL_DESK_SIZE:-1280x720@120}
 APP=${FREEFALL_APP:-/opt/freefall/app}
 office_quiet() {  # FILE: LibreOffice's settings, so that it starts with the sheet and not with questions
   # whatever is wrong with that file, the desktop starts (this script runs under set -e)

@@ -564,6 +564,18 @@ class ShortWayTests(unittest.TestCase):
         asked = json.dumps(chat.seen[1])
         self.assertIn("in the folder the task names", asked)
 
+    def test_settings_unlock_is_not_required_for_enabled_switches(self):
+        win = dict(self.FOX, wm_class="gnome-control-center", app_name="Settings")
+        self.assertIn("Unlock", self.text(FakeDesktop(windows=[win])))
+        self.assertNotIn("Unlock", self.text(FakeDesktop(windows=[dict(self.FOX, title="Settings")])))
+
+    def test_calc_save_as_chooses_format_before_typing_the_path(self):
+        sheet = dict(self.TXT, wm_class="libreoffice-calc", title="data.csv - LibreOffice Calc")
+        text = self.text(FakeDesktop(windows=[sheet]))
+        self.assertIn("file type", text)
+        self.assertNotIn("No click into", text)
+        self.assertNotIn("file type", self.text(FakeDesktop(windows=[dict(self.TXT)])))
+
     def test_a_dialog_in_front_brings_the_one_step_way_to_save(self):
         with mock.patch.dict(os.environ, {"HOME": "/srv/zed"}):
             self.assertIn('"/srv/zed/Documents/', self.text(FakeDesktop(windows=[dict(self.TXT)])))
@@ -1035,7 +1047,16 @@ class SentOnceTests(unittest.TestCase):
 
     def run_it(self, *steps, frames=None, windows=None, task="send Kim a message"):
         colours = ["white", "black"] * 40
-        desk = FakeDesktop(frames=frames or [png(c) for c in colours], windows=windows)
+        web = [
+            {
+                "id": "1",
+                "title": "Shop - Mozilla Firefox",
+                "app_name": "Firefox",
+                "wm_class": "firefox_firefox",
+                "focus": True,
+            }
+        ]
+        desk = FakeDesktop(frames=frames or [png(c) for c in colours], windows=windows or web)
         chat = scripted(
             *({"screen": "s", "actions": a} for a in steps),
             {"screen": "s", "actions": [{"action": "done", "summary": "x"}]},
@@ -1052,6 +1073,26 @@ class SentOnceTests(unittest.TestCase):
         self.assertIn("already", chat.seen[2][1]["content"][0]["text"])
         desk, _ = self.run_it([self.SEND], [self.SEND], [self.SEND])
         self.assertEqual(self.clicks(desk), 2)
+
+    def test_delayed_send_gets_a_fresh_frame_before_retry(self):
+        desk = FakeDesktop(frames=[png("white"), png("gray"), png("black")])
+        chat = scripted({"actions": [self.SEND]}, {"actions": [self.SEND]}, {"action": "done", "summary": "sent"})
+        now = [0.0]
+        a = agent(desk, chat)
+        a.clock = lambda: now[0]
+        a.sleep = lambda seconds: now.__setitem__(0, now[0] + seconds)
+        frames = []
+        grab = a.grab
+
+        def timed_grab():
+            frames.append(now[0])
+            return grab()
+
+        a.grab = timed_grab
+        a.run("send a message")
+        self.assertEqual(self.clicks(desk), 1)
+        self.assertLess(frames[1], 1)
+        self.assertGreaterEqual(frames[-1], 5)
 
     def test_two_send_clicks_in_one_batch_only_press_once(self):
         desk, _ = self.run_it([self.SEND, self.SEND])
@@ -1089,6 +1130,47 @@ class SentOnceTests(unittest.TestCase):
                 for steps in ([[one], [one]], [[one, one]]):
                     desk, _ = self.run_it(*steps)
                     self.assertEqual([c[-1] for c in desk.calls if c[0] == "Click"], [1], (kind, name))
+
+    def presses(self, kind, name, win=None):
+        one = {"action": kind, "target": name, "x": 640, "y": 500}
+        desk, _ = self.run_it(
+            [one],
+            [one],
+            windows=win and [{"id": "1", "title": win[1], "app_name": win[0], "wm_class": win[0], "focus": True}],
+        )
+        return [c[-1] for c in desk.calls if c[0] == "Click"]
+
+    def test_a_send_label_that_is_not_the_first_word_or_names_a_file(self):
+        """Known gap of D80: "Review and submit" by double click and "Send report.pdf" could go out twice."""
+        web = ("firefox_firefox", "Shop - Mozilla Firefox")
+        for name in ("Blue Pay now", "Review and submit", "Checkout and pay", "Send report.pdf", "Pay invoice.pdf now"):
+            for kind in ("click", "double_click"):
+                self.assertEqual(self.presses(kind, name, web), [1], (kind, name))
+
+    def test_checkout_title_is_not_a_file_picker(self):
+        web = ("firefox_firefox", "Choose payment method - Mozilla Firefox")
+        for kind in ("click", "double_click"):
+            self.assertEqual(self.presses(kind, "Review and pay", web), [1])
+        picker = ("firefox_firefox", "Choose Files to Upload")
+        self.assertEqual(self.presses("double_click", "Send report.pdf", picker), [2, 2])
+
+    def test_described_send_action_with_a_filename(self):
+        web = ("chromium", "Inbox - Chromium")
+        self.assertEqual(self.presses("double_click", "Blue Send report.pdf", web), [1])
+
+    def test_files_cells_and_words_are_no_buttons_where_there_are_none(self):
+        for win in (
+            ("org.gnome.Nautilus", "Documents"),
+            ("soffice", "Open"),
+            ("libreoffice-calc", "budget.ods - LibreOffice Calc"),
+            ("org.gnome.TextEditor", "letter.txt - Text Editor"),
+        ):
+            for name in ("Send report.pdf", "Blog post", "Buy list"):
+                self.assertEqual(self.presses("double_click", name, win), [2, 2], (win, name))
+        self.assertEqual(
+            self.presses("double_click", "reply.txt attachment", ("thunderbird", "Inbox - Thunderbird")), [2, 2]
+        )
+        self.assertEqual(self.presses("double_click", "Send button", ("org.gnome.TextEditor", "x")), [1])
 
     def test_a_new_message_goes_out_at_once(self):
         hello, bye = {"action": "type", "text": "hello"}, {"action": "type", "text": "bye"}

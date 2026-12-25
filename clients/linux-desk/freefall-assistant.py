@@ -1467,7 +1467,7 @@ _SAYS_DONE = re.compile(
 # "it can't be turned on", "nothing was deleted": no claim. Only with helping words in between: "I could not find the
 # switch but it is turned on" is one.
 _DENIED = re.compile(
-    r"(n['\u2019]t|\b(not|never|cannot|nothing|none( of (the|them|these|those|your)( \w+)?)?|no \w+))(\s+(currently|successfully|properly|be|been|being|was|were|is|are|get|got|have|has|had|yet|actually))*\s*$",
+    r"(n['\u2019]t|\b(not|never|cannot|nothing|none( of (the|them|these|those|your)( \w+)?)?|no (?!longer\b)\w+|unable to|(not|n['\u2019]t)( have)? \w+ (or|nor)))(\s+(it|that|this|currently|successfully|properly|be|been|being|was|were|is|are|get|got|have|has|had|yet|actually))*\s*$",
     re.I,
 )
 _NOTHING = re.compile(r"^(nothing|none|not)\b", re.I)
@@ -1515,11 +1515,19 @@ def check_claims(reply: str, tools_run: list, asked: str = "") -> str:
 def honest_reply(reply: str, tools_run: list) -> str:
     """Code-level honesty: if every action failed and the reply does not say so, say it."""
     if not (reply or "").strip() and tools_run:
+        # what was done is told in any case: asked for again, it would be done twice
         last = tools_run[-1]
+        done = " ".join(
+            dict.fromkeys(
+                str(r["result"]["summary"])[:300] for r in tools_run if r["ok"] and r["result"].get("summary")
+            )
+        )
         if last["ok"]:
-            return "Done." if all(r["ok"] for r in tools_run) else f"Partly done; {last['name']} worked."
-        err = str(last["result"].get("error") or "unknown error")[:160]
-        return f"That did not work: {err}."
+            return done or ("Done." if all(r["ok"] for r in tools_run) else f"Partly done; {last['name']} worked.")
+        err = str(last["result"].get("summary") or last["result"].get("error") or "unknown error")[:200].rstrip(".")
+        if not done and (names := [r["name"] for r in tools_run if r["ok"]]):
+            done = f"Partly done; {names[-1]} worked."
+        return f"{done} After that something did not work: {err}." if done else f"That did not work: {err}."
     if (
         not tools_run
         or any(r["ok"] for r in tools_run)
@@ -1692,13 +1700,28 @@ SAME_FAILING, SAME_WORKING = 3, 30  # identical calls in one request before it h
 
 
 NO_ANSWER = "I got no usable answer from the model. Please ask me again."
-_CALL_TEXT = re.compile(r"^\s*</?(tool_calls?|function_calls?|invoke\w*|parameter)\b", re.I | re.M)
+_CALL_TEXT = re.compile(
+    r"</?(tool_calls?|function_calls?|invoke\w*)\b|^\s*</?parameter\b"
+    r"|\A\s*\[?\s*\{\s*\"(name|arguments|tool|function)\"\s*:[^\n]*\"(arguments|parameters|name)\"\s*:",
+    re.I | re.M,
+)
+_ASKED_AGAIN = re.compile(r"\b(times|repeat|over and over|again and again)\b", re.I)
 
 
-def garbled(words: str) -> bool:
-    """The text of a tool call that came out broken, or one line over and over: nothing to read to anyone."""
-    lines = [line.strip() for line in words.splitlines() if line.strip()]
-    return bool(_CALL_TEXT.search(words)) or len(lines) >= 8 and len(set(lines)) == 1
+def garbled(words: str, asked: str = "") -> bool:
+    """The text of a tool call that came out broken, or the same words over and over: nothing to read to anyone."""
+    if _CALL_TEXT.search(words):
+        return True
+    said = re.findall(r"\w+", words.lower())[:400]
+    if _ASKED_AGAIN.search(asked):
+        return False
+    for size in range(1, 7):  # the same 1 to 6 words, 8 times running and 16 words at least
+        run = 0
+        for i in range(size, len(said)):
+            run = run + 1 if said[i] == said[i - size] else 0
+            if run >= max(7 * size, 15 if size == 1 else 0):
+                return True
+    return False
 
 
 def answer_one(cfg: dict, history: list, text: str, chat, dispatch, ctx: dict, on_tool, inbox, stopped, say) -> dict:
@@ -1734,17 +1757,12 @@ def answer_one(cfg: dict, history: list, text: str, chat, dispatch, ctx: dict, o
             continue  # the user spoke or pressed stop: decide again with that in mind
         words = (message.get("content") or "").strip()
         calls = [] if over else message.get("tool_calls") or []
-        if garbled(words):
+        if garbled(words, text):
             words = message["content"] = ""
             if not calls:
                 broken += 1
                 if broken > 2 or over:
-                    last = (
-                        tools_run[-1] if tools_run else None
-                    )  # what was done is told: asked again it would be done twice
-                    if last and last["name"] == "computer" and last["result"].get("summary"):
-                        return {"reply": direct_reply({"name": "computer"}, last["result"]), "tools": tools_run}
-                    return {"reply": honest_reply("", tools_run) if last else NO_ANSWER, "tools": tools_run}
+                    return {"reply": honest_reply("", tools_run) or NO_ANSWER, "tools": tools_run}
                 messages.append({"role": "assistant", "content": "(a broken tool call)"})
                 messages.append(
                     {
