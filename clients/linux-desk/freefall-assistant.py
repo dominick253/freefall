@@ -777,10 +777,26 @@ def so_far(history: list, turns: int = 4, chars: int = 300) -> str:
     )
 
 
-def open_anything(what: str, ctx: dict) -> dict:
+def open_anything(what: str, ctx: dict, task: str = "") -> dict:
     """An app by name, a file or folder by path, a page by address."""
     what = what.strip()
     if what.startswith(("/", "~")):
+        # The default CSV handler may be a text editor. Giving text an ODS
+        # extension there would leave a plain text file behind.
+        if (
+            what.lower().endswith(".csv")
+            and re.search(r"\.(ods|xlsx?)\b", task, re.I)
+            and not re.search(r"\b(text editor|gedit|notepad|kate)\b", task, re.I)
+        ):
+            path = resolve_path(what)
+            for app in ctx.get("index", []):
+                if (
+                    app.app_id in ("libreoffice_calc.desktop", "libreoffice-calc.desktop")
+                    and path.is_absolute()
+                    and path.is_file()
+                ):
+                    ok, detail = spawn_detached(["gtk-launch", app.app_id, path.as_uri()])
+                    return {"ok": ok, "app": app.name, **({} if ok else {"error": detail})}
         return tool_open_path({"path": what}, ctx)
     if re.match(r"(https?://|www\.)\S+$|[\w-]+(\.[\w-]+)*\.[a-z]{2,}/\S*$", what, re.I):
         return tool_open_url({"url": what}, ctx)
@@ -824,7 +840,7 @@ def tool_computer(args: dict, ctx: dict) -> dict:
         background=so_far(ctx.get("history") or []),
         clip=video,
         film_every=0.25 if video else 0.0,
-        open_app=lambda what: open_anything(what, ctx),
+        open_app=lambda what: open_anything(what, ctx, task),
         on_step=ctx.get("progress"),
         hold=ctx.get("hold") or ((lambda: False) if _DESK["env"] is not None else None),
         should_stop=ctx.get("should_stop"),

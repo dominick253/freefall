@@ -24,6 +24,25 @@ assert spec.loader is not None
 spec.loader.exec_module(ffa)
 
 
+class SpreadsheetTests(unittest.TestCase):
+    def test_csv_conversion_uses_calc_without_changing_default_opens(self):
+        calc = FakeApp("libreoffice_calc.desktop", "Calc")
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(ffa, "spawn_detached", return_value=(True, "")) as launch,
+        ):
+            source = Path(tmp) / "a b.csv"
+            source.write_text("a,b")
+            for task, index, expected in [
+                ("save as result.ods", [calc], ["gtk-launch", calc.app_id, source.as_uri()]),
+                ("read a b.csv", [calc], ["gio", "open", str(source)]),
+                ("save as result.ods", [], ["gio", "open", str(source)]),
+                ("open in Text Editor and describe .ods", [calc], ["gio", "open", str(source)]),
+            ]:
+                ffa.open_anything(str(source), {"index": index}, task)
+                self.assertEqual(launch.call_args.args[0], expected)
+
+
 class DesktopSwitchTests(unittest.TestCase):
     def test_switch_blocks_input_until_the_new_picture_is_ready(self):
         old, new = mock.Mock(), mock.Mock()
