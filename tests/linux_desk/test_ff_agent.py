@@ -1074,6 +1074,26 @@ class SentOnceTests(unittest.TestCase):
         desk, _ = self.run_it([self.SEND], [self.SEND], [self.SEND])
         self.assertEqual(self.clicks(desk), 2)
 
+    def test_delayed_send_gets_a_fresh_frame_before_retry(self):
+        desk = FakeDesktop(frames=[png("white"), png("gray"), png("black")])
+        chat = scripted({"actions": [self.SEND]}, {"actions": [self.SEND]}, {"action": "done", "summary": "sent"})
+        now = [0.0]
+        a = agent(desk, chat)
+        a.clock = lambda: now[0]
+        a.sleep = lambda seconds: now.__setitem__(0, now[0] + seconds)
+        frames = []
+        grab = a.grab
+
+        def timed_grab():
+            frames.append(now[0])
+            return grab()
+
+        a.grab = timed_grab
+        a.run("send a message")
+        self.assertEqual(self.clicks(desk), 1)
+        self.assertLess(frames[1], 1)
+        self.assertGreaterEqual(frames[-1], 5)
+
     def test_two_send_clicks_in_one_batch_only_press_once(self):
         desk, _ = self.run_it([self.SEND, self.SEND])
         self.assertEqual(self.clicks(desk), 1)

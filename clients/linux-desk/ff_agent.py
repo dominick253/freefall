@@ -899,6 +899,13 @@ class Agent:
                 if index < len(self._sending):
                     raise AgentError("held back: already pressed in this step. Check the screen before retrying")
                 if not old["held"]:
+                    # A slow server can still be processing the first click. Give the
+                    # next screenshot time to show its reply before deciding again.
+                    for _ in range(50):
+                        left = old["pressed"] + 5.0 - self.clock()
+                        if left <= 0 or self.should_stop() or self.inbox.pending():
+                            break
+                        self.sleep(min(left, 0.1))
                     old["held"] = True
                     raise AgentError(
                         "held back: this already went out once in this task, and the screen changed after it. Look whether it "
@@ -925,6 +932,7 @@ class Agent:
             self.saving = time.time()
         result = self._act(frame, a)
         if send:
+            send["pressed"] = self.clock()
             self._sending.append(send)
             self._typed = ""
         elif a["action"] == "type":
