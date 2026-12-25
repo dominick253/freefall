@@ -7,3 +7,16 @@ The optional bridge sends test inputs and screenshots to Claude using the CLI's 
 From the disposable account with the test session bus and desktop service configured, run `python3 realworld.py /path/to/client /home/fftest/results --label baseline`. Repeat with a fresh label for each build. Use `--hard` for eight additional tasks or `--day --repeat 5` for a persistent desktop. Compare with `python3 compare.py /home/fftest/results/results.jsonl baseline candidate`. Never reuse labels across models. Verify the task counts because usage-limited tasks are omitted.
 
 Run the offline checks with `python3 -m pytest -q test_claude_bridge.py test_sandbox.py` in this folder.
+
+## Live window smoothness
+
+Use a disposable outer GNOME session on wayland-9 as fftest, with the FreeFall window extension, client, desktop service, GTK 4, AT-SPI and GStreamer installed. The probe controls that session, stops the test desktop and records its contents. Start with no other windows or active tasks. Use a fresh private output folder. From this folder in the test session run
+
+```sh
+out=$(mktemp -d)
+python3 smooth_window.py /path/to/client "$out" "Bigger or smaller picture"
+```
+
+The four phases measure the animation source, incoming picture, GTK paint events and a 10 ms main loop timer. Each shows events per second and the 95th percentile and longest gaps in milliseconds. Compare like hardware, load and display modes. The last six seconds are recorded separately as smooth.avi so encoding cannot affect the timed phases. The width-change timing includes accessibility button activation. The recording samples motion at 25 fps and cannot measure 60 Hz delivery.
+
+To isolate PipeWire from the UI, run `python3 smooth_stream.py /path/to/client "$out/anim.json"` separately. A setting with no negotiated caps gives no measurement. Run `python3 -m pytest -q test_smooth_metrics.py` to check the frame geometry and timing calculations without a desktop.
